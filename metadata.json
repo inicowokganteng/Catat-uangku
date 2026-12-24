@@ -1,0 +1,6 @@
+{
+  "name": "Catat Uangku",
+  "description": "Smart Money Management — pencatatan pemasukan, pengeluaran, saldo transparan, penganggaran, laporan PDF/CSV/JSON, dan AI Financial Auditor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

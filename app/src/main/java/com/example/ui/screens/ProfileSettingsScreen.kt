@@ -136,6 +136,8 @@ fun ProfileSettingsScreen(
     aiDiagnosticLoading: Boolean = false,
     aiDiagnosticStatus: String? = null,
     onRunAiDiagnostic: () -> Unit = {},
+    appCheckDebugInfo: com.example.ui.viewmodel.AppCheckDebugInfo = com.example.ui.viewmodel.AppCheckDebugInfo(),
+    onSetPersonalDebugToken: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val prefs = uiState.userPreferences
@@ -636,6 +638,73 @@ fun ProfileSettingsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
+                            }
+                        }
+                    }
+
+                    if (appCheckDebugInfo.supported) {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "Verifikasi AI untuk APK Debug (App Check)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                if (appCheckDebugInfo.personalModeActive && !appCheckDebugInfo.token.isNullOrBlank()) {
+                                    Text(
+                                        "Daftarkan token ini sekali saja di Firebase Console > App Check > Apps > " +
+                                            "aplikasi Android > ⋮ > Manage debug tokens > Add debug token. " +
+                                            "Jangan bagikan token ini ke orang lain.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    androidx.compose.foundation.text.selection.SelectionContainer {
+                                        Text(
+                                            appCheckDebugInfo.token,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.testTag("appcheck_debug_token_text"),
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                                cm?.setPrimaryClip(
+                                                    android.content.ClipData.newPlainText(
+                                                        "App Check Debug Token",
+                                                        appCheckDebugInfo.token,
+                                                    ),
+                                                )
+                                                android.widget.Toast.makeText(ctx, "Debug Token disalin", android.widget.Toast.LENGTH_SHORT).show()
+                                            },
+                                            modifier = Modifier.testTag("copy_appcheck_debug_token_button"),
+                                        ) { Text("Salin Token") }
+                                        TextButton(onClick = { onSetPersonalDebugToken(false) }) {
+                                            Text("Pakai reCAPTCHA")
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        "Mode reCAPTCHA aktif. APK Debug di HP fisik sering ditolak reCAPTCHA " +
+                                            "(error \"App Check token is invalid\"). Disarankan memakai Debug Token.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Button(onClick = { onSetPersonalDebugToken(true) }) {
+                                        Text("Gunakan Debug Token")
+                                    }
+                                }
                             }
                         }
                     }

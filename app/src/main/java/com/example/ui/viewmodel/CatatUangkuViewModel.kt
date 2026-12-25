@@ -111,6 +111,13 @@ data class AssistantUiState(
     val isAppCheckError: Boolean = false,
 )
 
+data class AppCheckDebugInfo(
+    /** True for debug APKs running on a physical phone. */
+    val supported: Boolean = false,
+    val personalModeActive: Boolean = false,
+    val token: String? = null,
+)
+
 data class CoreLedgerData(
     val categories: List<CategoryEntity> = emptyList(),
     val activeTransactions: List<TransactionEntity> = emptyList(),
@@ -214,6 +221,9 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _aiDiagnosticStatus = MutableStateFlow<String?>(null)
     val aiDiagnosticStatus: StateFlow<String?> = _aiDiagnosticStatus.asStateFlow()
+
+    private val _appCheckDebugInfo = MutableStateFlow(AppCheckDebugInfo())
+    val appCheckDebugInfo: StateFlow<AppCheckDebugInfo> = _appCheckDebugInfo.asStateFlow()
 
     private var auditJob: Job? = null
     private var followUpJob: Job? = null
@@ -351,6 +361,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             repository.ensureDefaultCategoriesSeeded()
         }
+        refreshAppCheckDebugInfo()
     }
 
     fun consumeSnackbar() {
@@ -811,15 +822,36 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             _aiDiagnosticStatus.value = if (res.success) {
                 "OK • Token Firebase App Check aktif (${com.example.ai.getAppCheckDiagnosticSummary()}). Layanan Gemini AI siap digunakan."
             } else {
-                val buildHint = if (res.isSideloadedDebugOnDevice) {
-                    "\n\nPenyebab umum: APK ini adalah build Debug yang diinstal langsung di HP pribadi. Google App Check / reCAPTCHA Enterprise sering menolak build Debug sideload. Gunakan Release APK dari menu Build/Export APK di AI Studio."
-                } else {
-                    ""
+                val buildHint = when {
+                    com.example.ai.isPersonalDebugTokenMode() ->
+                        "\n\nPenyebab paling umum: Debug Token di atas belum didaftarkan di Firebase Console " +
+                            "(App Check > Apps > aplikasi Android > ⋮ > Manage debug tokens > Add debug token). " +
+                            "Setelah didaftarkan, tunggu ±1 menit lalu cek lagi."
+                    res.isSideloadedDebugOnDevice ->
+                        "\n\nPenyebab umum: APK Debug di HP pribadi ditolak reCAPTCHA Enterprise. Gunakan mode Debug Token (tombol di atas)."
+                    else -> ""
                 }
                 "GAGAL • Token App Check ditolak.\nDetail: ${res.diagnosticError ?: "Tidak diketahui"}\nInfo: ${com.example.ai.getAppCheckDiagnosticSummary()}$buildHint"
             }
+            refreshAppCheckDebugInfo()
             _aiDiagnosticLoading.value = false
         }
+    }
+
+    /** Re-reads the active App Check mode/debug token for the settings UI. */
+    fun refreshAppCheckDebugInfo() {
+        val app = getApplication<Application>()
+        _appCheckDebugInfo.value = AppCheckDebugInfo(
+            supported = com.example.ai.isPersonalDebugTokenSupported(),
+            personalModeActive = com.example.ai.isPersonalDebugTokenMode(),
+            token = if (com.example.ai.isPersonalDebugTokenMode()) com.example.ai.getActiveDebugToken(app) else null,
+        )
+    }
+
+    fun setPersonalDebugTokenEnabled(enabled: Boolean) {
+        com.example.ai.setPersonalDebugTokenEnabled(getApplication<Application>(), enabled)
+        _aiDiagnosticStatus.value = null
+        refreshAppCheckDebugInfo()
     }
 
     fun askAuditFollowUp(question: String) {

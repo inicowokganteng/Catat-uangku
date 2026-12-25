@@ -1223,11 +1223,15 @@ class AiFinancialService(private val context: Context) {
                 if (!isAppCheckError(e)) {
                     throw e
                 }
-                Log.w(TAG, "Detected App Check token rejection (${e.message}); waiting ${backoffDelayMs}ms for SDK backoff then retrying once.")
+                Log.w(TAG, "Detected App Check token rejection (${e.message}); waiting ${backoffDelayMs}ms then refreshing once.")
                 if (backoffDelayMs > 0L) {
                     delay(backoffDelayMs)
                 }
-                refreshToken()
+                // Only retry when a fresh token was actually obtained; otherwise re-sending would
+                // just reuse the same rejected placeholder token and burn the SDK's retry budget.
+                if (!refreshToken()) {
+                    throw e
+                }
                 onBeforeRetry()
                 block()
             }
@@ -1236,14 +1240,21 @@ class AiFinancialService(private val context: Context) {
         fun formatUserFriendlyAiError(prefix: String, e: Throwable): String {
             if (isAppCheckError(e)) {
                 val diag = getAppCheckDiagnosticSummary()
+                if (isPersonalDebugTokenMode()) {
+                    return "Verifikasi keamanan AI (Firebase App Check) ditolak. APK ini memakai Debug Token pribadi " +
+                        "yang belum terdaftar (atau salah) di Firebase Console.\n\n" +
+                        "Cara memperbaiki: buka Profil > Kontrol AI, salin Debug Token, lalu daftarkan di " +
+                        "Firebase Console > App Check > Apps > (aplikasi Android) > menu ⋮ > Manage debug tokens > Add debug token. " +
+                        "Tunggu ±1 menit, lalu tekan Cek Status Keamanan AI.\n\nDetail diagnostik: $diag"
+                }
                 val debugBuildNote = if (isSideloadedDebugBuildOnDevice()) {
-                    " Catatan penting: APK ini adalah build Debug yang diinstal langsung di HP fisik — Google Firebase App Check / reCAPTCHA Enterprise dapat menolak verifikasi APK Debug sideload. Untuk penggunaan stabil di HP pribadi, gunakan Release APK dari menu Export/Build APK AI Studio."
+                    " Catatan: APK Debug di HP fisik sering ditolak reCAPTCHA Enterprise. Aktifkan kembali mode Debug Token di Profil > Kontrol AI."
                 } else {
                     ""
                 }
-                return "Verifikasi keamanan AI (Firebase App Check) gagal meski sudah dicoba segarkan otomatis. " +
+                return "Verifikasi keamanan AI (Firebase App Check) gagal. " +
                     "Pastikan Tanggal & Waktu Otomatis di HP aktif, koneksi internet stabil (tanpa VPN/DNS pemblokir Google), " +
-                    "dan Google Play Services aktif, lalu tekan Segarkan Sesi AI & Coba Lagi.$debugBuildNote\n\nDetail diagnostik: $diag"
+                    "dan Google Play Services aktif, lalu coba lagi setelah beberapa saat.$debugBuildNote\n\nDetail diagnostik: $diag"
             }
             return "$prefix: ${e.localizedMessage ?: "Terjadi kesalahan layanan AI."}"
         }

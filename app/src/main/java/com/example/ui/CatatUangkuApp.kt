@@ -95,6 +95,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
     val pinUnlocked by viewModel.pinUnlocked.collectAsStateWithLifecycle()
     val aiDiagnosticLoading by viewModel.aiDiagnosticLoading.collectAsStateWithLifecycle()
     val aiDiagnosticStatus by viewModel.aiDiagnosticStatus.collectAsStateWithLifecycle()
+    val appCheckDebugInfo by viewModel.appCheckDebugInfo.collectAsStateWithLifecycle()
 
     CatatUangkuTheme(
         themePreference = uiState.userPreferences.themePreference,
@@ -505,6 +506,8 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                                     aiDiagnosticLoading = aiDiagnosticLoading,
                                     aiDiagnosticStatus = aiDiagnosticStatus,
                                     onRunAiDiagnostic = { viewModel.runAiSecurityDiagnostic() },
+                                    appCheckDebugInfo = appCheckDebugInfo,
+                                    onSetPersonalDebugToken = { viewModel.setPersonalDebugTokenEnabled(it) },
                                 )
                             }
                         }

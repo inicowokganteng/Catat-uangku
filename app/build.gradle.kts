@@ -16,10 +16,15 @@ android {
     applicationId = "com.aistudio.catatuangku.mrxkqp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 6
-    versionName = "1.2.3"
+    versionCode = 8
+    versionName = "1.2.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Optional App Check debug token baked into DEBUG builds only (see AppCheckInit.kt).
+    // Provide via env var APPCHECK_DEBUG_TOKEN (e.g. GitHub Actions secret) or .env.
+    // Leave empty to let the app generate a token on first launch (shown in Profil > Kontrol AI).
+    buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -53,6 +58,19 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+      val envFile = rootProject.file(".env")
+      val fromDotEnv = if (envFile.exists()) {
+        envFile.readLines()
+          .map { it.trim() }
+          .firstOrNull { it.startsWith("APPCHECK_DEBUG_TOKEN=") }
+          ?.substringAfter("=")
+          ?.trim()
+          ?.trim('"')
+      } else null
+      val appCheckDebugToken = (System.getenv("APPCHECK_DEBUG_TOKEN") ?: fromDotEnv ?: "")
+        .trim()
+        .filter { it.isLetterOrDigit() || it == '-' }
+      buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"$appCheckDebugToken\"")
     }
   }
   compileOptions {
@@ -76,6 +94,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("APPCHECK_DEBUG_TOKEN")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

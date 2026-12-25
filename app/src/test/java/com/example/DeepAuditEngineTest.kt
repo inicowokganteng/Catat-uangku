@@ -333,6 +333,30 @@ class DeepAuditEngineTest {
     }
 
     @Test
+    fun appCheckRecoveryDoesNotRetryWhenRefreshFails() = kotlinx.coroutines.test.runTest {
+        var attempts = 0
+        var refreshCalls = 0
+        var failed = false
+        try {
+            AiFinancialService.executeWithAppCheckRecovery(
+                refreshToken = {
+                    refreshCalls++
+                    false
+                },
+                backoffDelayMs = 0L,
+            ) {
+                attempts++
+                throw RuntimeException("Firebase App Check token is invalid.")
+            }
+        } catch (_: RuntimeException) {
+            failed = true
+        }
+        assertTrue(failed)
+        assertEquals(1, attempts)
+        assertEquals(1, refreshCalls)
+    }
+
+    @Test
     fun appCheckRecoveryDoesNotRefreshOnNonAppCheckError() = kotlinx.coroutines.test.runTest {
         var refreshCalls = 0
         var failed = false

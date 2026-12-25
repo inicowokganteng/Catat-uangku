@@ -116,6 +116,7 @@ fun AiAuditorTab(
     onSetCustomDateRange: (Long, Long) -> Unit,
     onRunAudit: () -> Unit,
     onRunAuditFast: () -> Unit,
+    onRefreshAndRetryAudit: () -> Unit = onRunAudit,
     onCancelAudit: () -> Unit,
     onSelectSavedReport: (String) -> Unit,
     onDeleteSavedReport: (String) -> Unit,
@@ -324,7 +325,7 @@ fun AiAuditorTab(
                                 color = semantic.onInfoContainer,
                             )
                             Text(
-                                text = "Rantai 4 model: Helium → Hydrogen → 3.8 Flash → 3.5 Flash-Lite (maks 90 dtk/model). AI hanya membaca data terhitung & tidak pernah mengubah catatan Anda.",
+                                text = "Rantai 3 model resmi: Gemini 4 Hydrogen → 3.8 Flash → 3.5 Flash-Lite (maks 90 dtk/model). AI hanya membaca data terhitung & tidak pernah mengubah catatan Anda.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = semantic.onInfoContainer.copy(alpha = 0.85f),
                             )
@@ -427,6 +428,23 @@ fun AiAuditorTab(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.onExpenseContainer,
                             )
+                            if (aiAuditState.isAppCheckError) {
+                                Button(
+                                    onClick = onRefreshAndRetryAudit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("refresh_appcheck_audit_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Segarkan sesi keamanan AI",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Segarkan Sesi AI & Coba Lagi", fontWeight = FontWeight.Bold)
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(
                                     onClick = onRunAudit,
@@ -434,7 +452,7 @@ fun AiAuditorTab(
                                         .heightIn(min = 48.dp)
                                         .testTag("retry_ai_auditor_button"),
                                 ) {
-                                    Text("Coba Rantai 4 Model", color = semantic.onExpenseContainer, fontWeight = FontWeight.Bold)
+                                    Text("Coba Rantai 3 Model", color = semantic.onExpenseContainer, fontWeight = FontWeight.Bold)
                                 }
                                 TextButton(
                                     onClick = onRunAuditFast,

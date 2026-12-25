@@ -93,6 +93,8 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
     val smartInputState by viewModel.smartInputState.collectAsStateWithLifecycle()
     val assistantState by viewModel.assistantState.collectAsStateWithLifecycle()
     val pinUnlocked by viewModel.pinUnlocked.collectAsStateWithLifecycle()
+    val aiDiagnosticLoading by viewModel.aiDiagnosticLoading.collectAsStateWithLifecycle()
+    val aiDiagnosticStatus by viewModel.aiDiagnosticStatus.collectAsStateWithLifecycle()
 
     CatatUangkuTheme(
         themePreference = uiState.userPreferences.themePreference,
@@ -223,6 +225,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                 onSubmitText = { text, method -> viewModel.parseSmartText(text, method) },
                 onSubmitReceiptUri = { uri -> viewModel.parseReceiptFromUri(uri) },
                 onResetError = { viewModel.resetSmartInput() },
+                onRefreshAiSession = { viewModel.refreshAiSessionForSmartInput() },
             )
         }
 
@@ -424,6 +427,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                                     onSetAuditCustomDateRange = { start, end -> viewModel.setAuditCustomDateRange(start, end) },
                                     onRunFinancialAudit = { viewModel.runFinancialAudit() },
                                     onRunFinancialAuditFast = { viewModel.runFinancialAudit(com.example.data.local.LightAiModelOption.FLASH_LITE_35) },
+                                    onRefreshAiSessionAndRetryAudit = { viewModel.refreshAiSessionAndRetryAudit() },
                                     onCancelFinancialAudit = { viewModel.cancelFinancialAudit() },
                                     onSelectSavedAuditReport = { viewModel.selectSavedAuditReport(it) },
                                     onDeleteSavedAuditReport = { viewModel.deleteSavedAuditReport(it) },
@@ -453,6 +457,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                                         showSmartInputModal = true
                                         viewModel.parseSmartText(draftText)
                                     },
+                                    onRefreshAiSessionAndRetry = { viewModel.refreshAiSessionAndRetryAssistant() },
                                 )
 
                                 AppTab.PROFILE -> ProfileSettingsScreen(
@@ -497,6 +502,9 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                                     onEmptyTrash = { viewModel.emptyTrash() },
                                     onLoadPrdTestScenario = { viewModel.loadPrd55TestScenario() },
                                     onClearPrdTestData = { viewModel.clearPrdTestData() },
+                                    aiDiagnosticLoading = aiDiagnosticLoading,
+                                    aiDiagnosticStatus = aiDiagnosticStatus,
+                                    onRunAiDiagnostic = { viewModel.runAiSecurityDiagnostic() },
                                 )
                             }
                         }

@@ -40,15 +40,22 @@ import org.robolectric.annotation.Config
 class DeepAuditEngineTest {
 
     @Test
-    fun fourModelCascadeOrderAndNinetySecondTimeoutAreConfigured() {
+    fun supportedThreeModelCascadeOrderAndNinetySecondTimeoutAreConfigured() {
         assertEquals(
             listOf(
-                LightAiModelOption.HELIUM,
                 LightAiModelOption.HYDROGEN,
                 LightAiModelOption.FLASH_38,
                 LightAiModelOption.FLASH_LITE_35,
             ),
             AiFinancialService.AUDIT_MODEL_CASCADE,
+        )
+        assertEquals(
+            listOf(
+                LightAiModelOption.FLASH_38,
+                LightAiModelOption.HYDROGEN,
+                LightAiModelOption.FLASH_LITE_35,
+            ),
+            AiFinancialService.orderedAuditCascade(LightAiModelOption.FLASH_38),
         )
         assertEquals(90_000L, AiFinancialService.AUDIT_MODEL_TIMEOUT_MS)
     }
@@ -206,7 +213,7 @@ class DeepAuditEngineTest {
                 ),
             ),
             encouragingClosing = "Konsistensi mencatat Anda luar biasa — langkah kecil ini akan terasa besar!",
-            modelsTriedSummary = "Gemini Helium",
+            modelsTriedSummary = "Gemini 4 Hydrogen",
         )
 
         val encoded = DeepAuditReportCodec.encode(original)
@@ -263,7 +270,7 @@ class DeepAuditEngineTest {
         val report = AiAuditReportEntity(
             periodKey = "AUDIT_CURRENT_MONTH:2026-12-01_2026-12-31_1700000000000",
             reportMarkdown = "{\"schemaVersion\":2,\"healthScore\":82}",
-            modelUsed = "gemini-helium",
+            modelUsed = "gemini-4-hydrogen",
             dataFingerprint = "abc12345",
             generatedAt = 1_700_000_000_000L,
         )
@@ -282,5 +289,67 @@ class DeepAuditEngineTest {
         val restored = JsonBackupManager.parse(json)
         assertEquals(1, restored.snapshot.aiAuditReports.size)
         assertEquals(report, restored.snapshot.aiAuditReports.first())
+    }
+
+    @Test
+    fun appCheckErrorClassifierDetectsDirectWrappedAndBackoffCauses() {
+        assertTrue(AiFinancialService.isAppCheckError(RuntimeException("Firebase App Check token is invalid.")))
+        assertTrue(
+            AiFinancialService.isAppCheckError(
+                RuntimeException("Server rejected request", IllegalStateException("AppCheck attestation failed")),
+            ),
+        )
+        assertTrue(AiFinancialService.isAppCheckError(RuntimeException("Recaptcha client initialization failed")))
+        assertTrue(AiFinancialService.isAppCheckError(RuntimeException("Too many attempts.")))
+        assertFalse(AiFinancialService.isAppCheckError(RuntimeException("503 Service Unavailable")))
+        assertFalse(AiFinancialService.isAppCheckError(JSONException("Malformed JSON")))
+    }
+
+    @Test
+    fun appCheckRecoveryRetriesExactlyOnceAfterForcedTokenRefresh() = kotlinx.coroutines.test.runTest {
+        var attempts = 0
+        var refreshCalls = 0
+        var resetCalls = 0
+
+        val result = AiFinancialService.executeWithAppCheckRecovery(
+            refreshToken = {
+                refreshCalls++
+                true
+            },
+            backoffDelayMs = 0L,
+            onBeforeRetry = { resetCalls++ },
+        ) {
+            attempts++
+            if (attempts == 1) {
+                throw RuntimeException("Firebase App Check token is invalid.")
+            }
+            "RECOVERED_OK"
+        }
+
+        assertEquals("RECOVERED_OK", result)
+        assertEquals(2, attempts)
+        assertEquals(1, refreshCalls)
+        assertEquals(1, resetCalls)
+    }
+
+    @Test
+    fun appCheckRecoveryDoesNotRefreshOnNonAppCheckError() = kotlinx.coroutines.test.runTest {
+        var refreshCalls = 0
+        var failed = false
+        try {
+            AiFinancialService.executeWithAppCheckRecovery(
+                refreshToken = {
+                    refreshCalls++
+                    true
+                },
+                backoffDelayMs = 0L,
+            ) {
+                throw IllegalStateException("Respons laporan kosong")
+            }
+        } catch (_: IllegalStateException) {
+            failed = true
+        }
+        assertTrue(failed)
+        assertEquals(0, refreshCalls)
     }
 }

@@ -575,6 +575,7 @@ fun SmartInputModal(
     onSubmitText: (String, InputMethod) -> Unit,
     onSubmitReceiptUri: (Uri) -> Unit,
     onResetError: () -> Unit,
+    onRefreshAiSession: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val semantic = CatatTheme.semantic
@@ -845,12 +846,30 @@ fun SmartInputModal(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = smartInputState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = semantic.onExpenseContainer,
+                            Column(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            )
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = smartInputState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onExpenseContainer,
+                                )
+                                if (smartInputState.isAppCheckError) {
+                                    TextButton(
+                                        onClick = onRefreshAiSession,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("refresh_appcheck_smart_input_button"),
+                                    ) {
+                                        Text(
+                                            text = "Segarkan Sesi AI",
+                                            color = semantic.onExpenseContainer,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

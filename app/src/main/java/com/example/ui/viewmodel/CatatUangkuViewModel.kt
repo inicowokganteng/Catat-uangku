@@ -70,7 +70,7 @@ sealed interface AiAuditUiState {
     data class Loading(
         val stageTitle: String = "Menyiapkan Audit Mendalam...",
         val detailMessage: String = "Menghitung 100% transaksi, anggaran, tabungan & utang/piutang...",
-        val modelLabel: String = "Rantai 4 model (maks 90 dtk/model)",
+        val modelLabel: String = "Rantai 3 model resmi (maks 90 dtk/model)",
         val progressFraction: Float? = null,
     ) : AiAuditUiState
 
@@ -78,7 +78,10 @@ sealed interface AiAuditUiState {
         val report: AiAuditReportEntity,
     ) : AiAuditUiState
 
-    data class Error(val message: String) : AiAuditUiState
+    data class Error(
+        val message: String,
+        val isAppCheckError: Boolean = false,
+    ) : AiAuditUiState
 }
 
 sealed interface SmartInputUiState {
@@ -89,7 +92,10 @@ sealed interface SmartInputUiState {
         val potentialDuplicates: List<TransactionEntity>,
     ) : SmartInputUiState
 
-    data class Error(val message: String) : SmartInputUiState
+    data class Error(
+        val message: String,
+        val isAppCheckError: Boolean = false,
+    ) : SmartInputUiState
 }
 
 data class AssistantUiState(
@@ -102,6 +108,7 @@ data class AssistantUiState(
     val isLoading: Boolean = false,
     val streamingText: String = "",
     val errorMessage: String? = null,
+    val isAppCheckError: Boolean = false,
 )
 
 data class CoreLedgerData(
@@ -201,6 +208,12 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _pinUnlocked = MutableStateFlow(false)
     val pinUnlocked: StateFlow<Boolean> = _pinUnlocked.asStateFlow()
+
+    private val _aiDiagnosticLoading = MutableStateFlow(false)
+    val aiDiagnosticLoading: StateFlow<Boolean> = _aiDiagnosticLoading.asStateFlow()
+
+    private val _aiDiagnosticStatus = MutableStateFlow<String?>(null)
+    val aiDiagnosticStatus: StateFlow<String?> = _aiDiagnosticStatus.asStateFlow()
 
     private var auditJob: Job? = null
     private var followUpJob: Job? = null
@@ -710,6 +723,9 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         val fastOnly = modelOverride == LightAiModelOption.FLASH_LITE_35
+        val preferredModel = state.userPreferences.preferredAuditorModel
+        val orderedNames = AiFinancialService.orderedAuditCascade(preferredModel)
+            .joinToString(" → ") { it.displayName.removePrefix("Gemini ") }
         auditJob?.cancel()
         auditJob = viewModelScope.launch {
             _aiAuditState.value = AiAuditUiState.Loading(
@@ -718,7 +734,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                 modelLabel = if (fastOnly) {
                     "Model 1/1: Gemini 3.5 Flash-Lite (maks 90 dtk)"
                 } else {
-                    "Rantai 4 Model: Helium → Hydrogen → 3.8 Flash → 3.5 Flash-Lite"
+                    "Rantai 3 Model: $orderedNames"
                 },
                 progressFraction = 0.08f,
             )
@@ -726,6 +742,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             try {
                 val (structuredReport, usedModelId) = aiService.runDeepFinancialAudit(
                     snapshot = snapshot,
+                    preferredModel = preferredModel,
                     startFromFastOnly = fastOnly,
                     onProgress = { progress ->
                         _aiAuditState.value = AiAuditUiState.Loading(
@@ -763,9 +780,45 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Exception) {
                 Log.e(TAG, "Deep audit failed", e)
                 _aiAuditState.value = AiAuditUiState.Error(
-                    "Gagal menjalankan AI Financial Auditor: ${e.localizedMessage ?: "Terjadi kesalahan layanan AI."}",
+                    message = AiFinancialService.formatUserFriendlyAiError("Gagal menjalankan AI Financial Auditor", e),
+                    isAppCheckError = AiFinancialService.isAppCheckError(e),
                 )
             }
+        }
+    }
+
+    fun refreshAiSessionAndRetryAudit(fastOnly: Boolean = false) {
+        viewModelScope.launch {
+            _aiAuditState.value = AiAuditUiState.Loading(
+                stageTitle = "Menyegarkan Sesi Keamanan AI",
+                detailMessage = "Memperbarui token Firebase App Check sebelum menjalankan audit...",
+                modelLabel = "Verifikasi Firebase App Check",
+                progressFraction = 0.04f,
+            )
+            aiService.refreshAiSecuritySession()
+            runFinancialAudit(
+                modelOverride = if (fastOnly) LightAiModelOption.FLASH_LITE_35 else null,
+            )
+        }
+    }
+
+    fun runAiSecurityDiagnostic() {
+        if (_aiDiagnosticLoading.value) return
+        viewModelScope.launch {
+            _aiDiagnosticLoading.value = true
+            _aiDiagnosticStatus.value = "Memeriksa token Firebase App Check..."
+            val res = aiService.checkAiSecurityStatus()
+            _aiDiagnosticStatus.value = if (res.success) {
+                "OK • Token Firebase App Check aktif (${com.example.ai.getAppCheckDiagnosticSummary()}). Layanan Gemini AI siap digunakan."
+            } else {
+                val buildHint = if (res.isSideloadedDebugOnDevice) {
+                    "\n\nPenyebab umum: APK ini adalah build Debug yang diinstal langsung di HP pribadi. Google App Check / reCAPTCHA Enterprise sering menolak build Debug sideload. Gunakan Release APK dari menu Build/Export APK di AI Studio."
+                } else {
+                    ""
+                }
+                "GAGAL • Token App Check ditolak.\nDetail: ${res.diagnosticError ?: "Tidak diketahui"}\nInfo: ${com.example.ai.getAppCheckDiagnosticSummary()}$buildHint"
+            }
+            _aiDiagnosticLoading.value = false
         }
     }
 
@@ -810,7 +863,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Audit follow-up failed", e)
-                _auditFollowUpText.value = "Gagal memuat penjelasan lanjutan: ${e.localizedMessage ?: "Coba lagi."}"
+                _auditFollowUpText.value = AiFinancialService.formatUserFriendlyAiError("Gagal memuat penjelasan lanjutan", e)
             } finally {
                 _auditFollowUpLoading.value = false
             }
@@ -853,7 +906,25 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Exception) {
                 Log.e(TAG, "Smart text failed", e)
                 _smartInputState.value = SmartInputUiState.Error(
-                    "Gagal memproses input: ${e.localizedMessage ?: "Silakan coba lagi."}",
+                    message = AiFinancialService.formatUserFriendlyAiError("Gagal memproses input", e),
+                    isAppCheckError = AiFinancialService.isAppCheckError(e),
+                )
+            }
+        }
+    }
+
+    fun refreshAiSessionForSmartInput() {
+        smartInputJob?.cancel()
+        smartInputJob = viewModelScope.launch {
+            _smartInputState.value = SmartInputUiState.Parsing("Menyegarkan sesi keamanan AI...")
+            val refreshed = aiService.refreshAiSecuritySession()
+            if (refreshed) {
+                _smartInputState.value = SmartInputUiState.Idle
+                showMessage("Sesi keamanan AI berhasil disegarkan. Silakan kirim ulang input Anda.")
+            } else {
+                _smartInputState.value = SmartInputUiState.Error(
+                    message = "Belum dapat menyegarkan token App Check. Pastikan Tanggal & Waktu Otomatis aktif, internet stabil, dan Google Play Services aktif.\n\nDetail diagnostik: ${com.example.ai.getAppCheckDiagnosticSummary()}",
+                    isAppCheckError = true,
                 )
             }
         }
@@ -898,7 +969,8 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Exception) {
                 Log.e(TAG, "Receipt OCR failed", e)
                 _smartInputState.value = SmartInputUiState.Error(
-                    "Gagal membaca struk: ${e.localizedMessage ?: "Pastikan foto tidak buram dan coba lagi."}",
+                    message = AiFinancialService.formatUserFriendlyAiError("Gagal membaca struk", e),
+                    isAppCheckError = AiFinancialService.isAppCheckError(e),
                 )
             } finally {
                 if (!decoded.isRecycled) decoded.recycle()
@@ -957,7 +1029,8 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Exception) {
                 Log.e(TAG, "Receipt OCR failed", e)
                 _smartInputState.value = SmartInputUiState.Error(
-                    "Gagal membaca struk: ${e.localizedMessage ?: "Pastikan foto tidak buram dan coba lagi."}",
+                    message = AiFinancialService.formatUserFriendlyAiError("Gagal membaca struk", e),
+                    isAppCheckError = AiFinancialService.isAppCheckError(e),
                 )
             }
         }
@@ -991,6 +1064,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                     isLoading = true,
                     streamingText = "",
                     errorMessage = null,
+                    isAppCheckError = false,
                 )
             }
             try {
@@ -1018,6 +1092,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                         ),
                         isLoading = false,
                         streamingText = "",
+                        isAppCheckError = false,
                     )
                 }
             } catch (e: TimeoutCancellationException) {
@@ -1027,6 +1102,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                         isLoading = false,
                         streamingText = "",
                         errorMessage = "Respons App Assistant melebihi batas waktu. Periksa koneksi internet lalu coba lagi.",
+                        isAppCheckError = false,
                     )
                 }
             } catch (e: CancellationException) {
@@ -1037,8 +1113,91 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                     it.copy(
                         isLoading = false,
                         streamingText = "",
-                        errorMessage = "Gagal terhubung ke App Assistant: ${e.localizedMessage ?: "Coba lagi."}",
+                        errorMessage = AiFinancialService.formatUserFriendlyAiError("Gagal terhubung ke App Assistant", e),
+                        isAppCheckError = AiFinancialService.isAppCheckError(e),
                     )
+                }
+            }
+        }
+    }
+
+    fun refreshAiSessionAndRetryAssistant() {
+        val lastUserQuestion = _assistantState.value.messages.lastOrNull { it.isUser }?.text
+        assistantJob?.cancel()
+        assistantJob = viewModelScope.launch {
+            _assistantState.update {
+                it.copy(
+                    isLoading = true,
+                    streamingText = "Menyegarkan sesi keamanan AI...",
+                    errorMessage = null,
+                    isAppCheckError = false,
+                )
+            }
+            val refreshed = aiService.refreshAiSecuritySession()
+            if (!refreshed) {
+                _assistantState.update {
+                    it.copy(
+                        isLoading = false,
+                        streamingText = "",
+                        errorMessage = "Belum dapat menyegarkan token App Check. Pastikan Tanggal & Waktu Otomatis aktif, internet stabil, dan Google Play Services aktif.\n\nDetail diagnostik: ${com.example.ai.getAppCheckDiagnosticSummary()}",
+                        isAppCheckError = true,
+                    )
+                }
+                return@launch
+            }
+            if (lastUserQuestion.isNullOrBlank()) {
+                _assistantState.update {
+                    it.copy(
+                        isLoading = false,
+                        streamingText = "",
+                        errorMessage = null,
+                        isAppCheckError = false,
+                    )
+                }
+                showMessage("Sesi keamanan AI berhasil disegarkan.")
+            } else {
+                // Retry the last unanswered user message cleanly without duplicating the bubble.
+                val historyWithoutLast = _assistantState.value.messages.dropLast(1)
+                val state = uiState.value
+                try {
+                    val reply = aiService.streamAppAssistantReply(
+                        historyMessages = historyWithoutLast,
+                        userQuestion = lastUserQuestion,
+                        activePeriodLabel = Formatters.formatPeriodLabel(state.selectedPeriodKey),
+                        activeTxCount = state.periodSummary.totalTransactions,
+                    ) { partial ->
+                        _assistantState.update { it.copy(streamingText = partial) }
+                    }
+                    settingsStore.incrementAiCallCount()
+                    val suggestedRoute = detectSuggestedRoute(lastUserQuestion + " " + reply)
+                    val looksLikeTxDraft = Regex("\\b(\\d+\\s*(rb|ribu|jt|juta|k|000))\\b", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(lastUserQuestion)
+                    _assistantState.update {
+                        it.copy(
+                            messages = it.messages + AssistantChatMessage(
+                                isUser = false,
+                                text = reply.ifBlank { "Maaf, saya belum menerima respons. Silakan coba lagi." },
+                                suggestedRoute = suggestedRoute,
+                                draftPromptText = if (looksLikeTxDraft) lastUserQuestion else null,
+                            ),
+                            isLoading = false,
+                            streamingText = "",
+                            errorMessage = null,
+                            isAppCheckError = false,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Assistant retry after refresh failed", e)
+                    _assistantState.update {
+                        it.copy(
+                            isLoading = false,
+                            streamingText = "",
+                            errorMessage = AiFinancialService.formatUserFriendlyAiError("Gagal terhubung ke App Assistant", e),
+                            isAppCheckError = AiFinancialService.isAppCheckError(e),
+                        )
+                    }
                 }
             }
         }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -132,6 +133,9 @@ fun ProfileSettingsScreen(
     onEmptyTrash: () -> Unit,
     onLoadPrdTestScenario: () -> Unit,
     onClearPrdTestData: () -> Unit,
+    aiDiagnosticLoading: Boolean = false,
+    aiDiagnosticStatus: String? = null,
+    onRunAiDiagnostic: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val prefs = uiState.userPreferences
@@ -577,43 +581,94 @@ fun ProfileSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Rantai Model AI Financial Auditor (otomatis berurutan, maks 90 dtk/model):",
+                        text = "Model Utama AI Financial Auditor (ketuk untuk memilih urutan pertama; otomatis failover ke model resmi lain):",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    com.example.ai.AiFinancialService.AUDIT_MODEL_CASCADE.forEachIndexed { idx, option ->
-                        Row(
+                    com.example.ai.AiFinancialService.orderedAuditCascade(prefs.preferredAuditorModel).forEachIndexed { idx, option ->
+                        val isPreferred = option == prefs.preferredAuditorModel
+                        Surface(
+                            onClick = {
+                                onUpdateAiSettings(prefs.aiEnabled, option, prefs.aiDailyLimit)
+                            },
+                            color = if (isPreferred) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .testTag("ai_model_option_${option.name.lowercase()}"),
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center,
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isPreferred) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.primaryContainer,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPreferred) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(option.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(option.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 Text(
-                                    text = "${idx + 1}",
+                                    text = if (isPreferred) "Utama" else "Cadangan",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(option.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(option.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onRunAiDiagnostic,
+                        enabled = !aiDiagnosticLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("check_ai_appcheck_status_button"),
+                    ) {
+                        Text(
+                            text = if (aiDiagnosticLoading) {
+                                "Memeriksa Token Firebase App Check..."
+                            } else {
+                                "Cek Status Keamanan AI (App Check)"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (!aiDiagnosticStatus.isNullOrBlank()) {
+                        val isOk = aiDiagnosticStatus.startsWith("OK")
+                        Surface(
+                            color = if (isOk) semantic.incomeContainer else semantic.expenseContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Text(
-                                text = "≤ 90 dtk",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
+                                text = aiDiagnosticStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isOk) semantic.onIncomeContainer else semantic.onExpenseContainer,
+                                modifier = Modifier.padding(12.dp),
                             )
                         }
                     }

@@ -25,25 +25,20 @@ enum class LightAiModelOption(
     val displayName: String,
     val description: String,
 ) {
-    HELIUM(
-        modelId = "gemini-helium",
-        displayName = "Gemini Helium",
-        description = "Terbaru, super cepat & hemat token untuk audit keuangan",
-    ),
     HYDROGEN(
         modelId = "gemini-4-hydrogen",
         displayName = "Gemini 4 Hydrogen",
-        description = "Cepat & seimbang untuk audit keuangan (bawaan)",
+        description = "Model utama flagship — cepat, akurat & seimbang untuk audit keuangan (bawaan)",
     ),
     FLASH_38(
         modelId = "gemini-3.8-flash",
         displayName = "Gemini 3.8 Flash",
-        description = "Ringan & responsif untuk evaluasi periodik",
+        description = "Alternatif responsif untuk evaluasi periodik & cadangan otomatis",
     ),
     FLASH_LITE_35(
         modelId = "gemini-3.5-flash-lite",
         displayName = "Gemini 3.5 Flash-Lite",
-        description = "Paling ringan & ekstra hemat kuota",
+        description = "Paling ringan, ultra-cepat & cadangan otomatis saat jaringan/kuota padat",
     ),
 }
 

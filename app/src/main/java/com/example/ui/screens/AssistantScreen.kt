@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +56,7 @@ fun AssistantScreen(
     onSendMessage: (String) -> Unit,
     onNavigateRoute: (String) -> Unit,
     onPrepareSmartDraft: (String) -> Unit,
+    onRefreshAiSessionAndRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val semantic = CatatTheme.semantic
@@ -210,12 +213,30 @@ fun AssistantScreen(
                         colors = CardDefaults.cardColors(containerColor = semantic.expenseContainer),
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semantic.onExpenseContainer,
+                        Column(
                             modifier = Modifier.padding(12.dp),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.onExpenseContainer,
+                            )
+                            if (assistantState.isAppCheckError) {
+                                TextButton(
+                                    onClick = onRefreshAiSessionAndRetry,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("refresh_appcheck_assistant_button"),
+                                ) {
+                                    Text(
+                                        text = "Segarkan Sesi AI & Coba Lagi",
+                                        color = semantic.onExpenseContainer,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

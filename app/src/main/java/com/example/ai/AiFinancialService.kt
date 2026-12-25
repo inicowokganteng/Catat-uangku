@@ -39,6 +39,7 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -46,8 +47,11 @@ import org.json.JSONException
 import org.json.JSONObject
 
 private const val TAG = "AiFinancialService"
+private const val PRIMARY_MODEL_ID = "gemini-4-hydrogen"
 private const val FAST_MODEL_ID = "gemini-3.5-flash-lite"
-private const val INTERACTIVE_TIMEOUT_MS = 60_000L
+private const val PRIMARY_INTERACTIVE_TIMEOUT_MS = 25_000L
+private const val FALLBACK_INTERACTIVE_TIMEOUT_MS = 35_000L
+private const val APP_CHECK_RETRY_BACKOFF_MS = 3_200L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:404|429|500|502|503|504)\\b")
 private val NON_CASCADE_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
@@ -118,11 +122,10 @@ class AiFinancialService(private val context: Context) {
     }
 
     private fun deepAuditThinkingLevelFor(option: LightAiModelOption): ThinkingLevel = when (option) {
-        // gemini-4-hydrogen & gemini-3.8-flash reject MINIMAL (HTTP 400); MEDIUM gives thorough auditing
-        LightAiModelOption.HELIUM -> ThinkingLevel.MEDIUM
-        LightAiModelOption.HYDROGEN -> ThinkingLevel.MEDIUM
-        LightAiModelOption.FLASH_38 -> ThinkingLevel.MEDIUM
-        LightAiModelOption.FLASH_LITE_35 -> ThinkingLevel.LOW
+        // gemini-4-hydrogen & gemini-3.8-flash reject MINIMAL (HTTP 400); LOW balances audit depth & latency safely.
+        LightAiModelOption.HYDROGEN -> ThinkingLevel.LOW
+        LightAiModelOption.FLASH_38 -> ThinkingLevel.LOW
+        LightAiModelOption.FLASH_LITE_35 -> ThinkingLevel.MINIMAL
     }
 
     private fun followUpThinkingLevelFor(option: LightAiModelOption): ThinkingLevel = when (option) {
@@ -320,68 +323,133 @@ class AiFinancialService(private val context: Context) {
         optionalProperties = listOf("warningMessage", "notes"),
     )
 
-    private val fastSmartInputModel: GenerativeModel by lazy {
+    private fun smartInputConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = smartInputSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primarySmartInputModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = FAST_MODEL_ID,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = smartInputSchema
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-            },
+            modelName = PRIMARY_MODEL_ID,
+            generationConfig = smartInputConfig(ThinkingLevel.LOW),
         )
     }
 
-    private val fastAssistantModel: GenerativeModel by lazy {
+    private val fastSmartInputModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FAST_MODEL_ID,
+            generationConfig = smartInputConfig(ThinkingLevel.MINIMAL),
+        )
+    }
+
+    private val assistantSystemInstruction by lazy {
+        content {
+            text(
+                """
+                Kamu adalah App Assistant untuk aplikasi Android "Catat Uangku — Smart Money Management".
+                PERBEDAAN PERAN:
+                - Kamu membantu pengguna memahami cara memakai fitur aplikasi, navigasi tab, arti grafik/istilah, dan menyiapkan draf pencatatan transaksi.
+                - Untuk evaluasi audit mendalam 100% transaksi, kebocoran dana, dan skor kesehatan, arahkan pengguna ke tab "Analisis > AI Auditor".
+                PETA FITUR APLIKASI:
+                - Tab Dashboard: ringkasan saldo awal, pemasukan, pengeluaran, saldo akhir, grafik arus kas, ringkasan kategori, dan riwayat bulanan.
+                - Tab Transaksi: daftar transaksi, pencarian, filter (jenis/kategori/tanggal/nominal), tambah manual, Smart Input (Teks, Foto Struk, Suara), edit, hapus aman (Tempat Sampah), impor/ekspor CSV.
+                - Tab Analisis: grafik Harian/Mingguan/Bulanan, AI Financial Auditor Mendalam (100% transaksi, rentang tanggal fleksibel, skor kesehatan, kebocoran dana, anomali, anggaran/tabungan/utang, dan riwayat yang bisa dihapus), Anggaran (peringatan 80% & 100%), Target Tabungan, Utang & Piutang, Transaksi Berulang & Kalender Keuangan.
+                - Tab Profil/Pengaturan: profil & avatar, kelola kategori, saldo awal, tema Light/Dark, kontrol AI, PIN lokal, Ekspor PDF formal bergaya mutasi, Backup & Restore JSON, Riwayat Perubahan, Tempat Sampah, dan Mode Data Uji.
+                ATURAN KERAS:
+                1. JANGAN pernah mengaku sudah menambah, mengedit, atau menghapus transaksi. Jelaskan bahwa pengguna perlu meninjau dan menekan tombol Konfirmasi/Simpan.
+                2. Jawab singkat, ramah, akurat, dan terstruktur dalam Bahasa Indonesia.
+                """.trimIndent(),
+            )
+        }
+    }
+
+    private fun assistantModelFor(modelId: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelId,
             generationConfig = generationConfig {
                 maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
+                    thinkingLevel = level
                 }
             },
-            systemInstruction = content {
-                text(
-                    """
-                    Kamu adalah App Assistant untuk aplikasi Android "Catat Uangku — Smart Money Management".
-                    PERBEDAAN PERAN:
-                    - Kamu membantu pengguna memahami cara memakai fitur aplikasi, navigasi tab, arti grafik/istilah, dan menyiapkan draf pencatatan transaksi.
-                    - Untuk evaluasi audit mendalam 100% transaksi, kebocoran dana, dan skor kesehatan, arahkan pengguna ke tab "Analisis > AI Auditor".
-                    PETA FITUR APLIKASI:
-                    - Tab Dashboard: ringkasan saldo awal, pemasukan, pengeluaran, saldo akhir, grafik arus kas, ringkasan kategori, dan riwayat bulanan.
-                    - Tab Transaksi: daftar transaksi, pencarian, filter (jenis/kategori/tanggal/nominal), tambah manual, Smart Input (Teks, Foto Struk, Suara), edit, hapus aman (Tempat Sampah), impor/ekspor CSV.
-                    - Tab Analisis: grafik Harian/Mingguan/Bulanan, AI Financial Auditor Mendalam (100% transaksi, rentang tanggal fleksibel, skor kesehatan, kebocoran dana, anomali, anggaran/tabungan/utang, dan riwayat yang bisa dihapus), Anggaran (peringatan 80% & 100%), Target Tabungan, Utang & Piutang, Transaksi Berulang & Kalender Keuangan.
-                    - Tab Profil/Pengaturan: profil & avatar, kelola kategori, saldo awal, tema Light/Dark, kontrol AI, PIN lokal, Ekspor PDF formal bergaya mutasi, Backup & Restore JSON, Riwayat Perubahan, Tempat Sampah, dan Mode Data Uji.
-                    ATURAN KERAS:
-                    1. JANGAN pernah mengaku sudah menambah, mengedit, atau menghapus transaksi. Jelaskan bahwa pengguna perlu meninjau dan menekan tombol Konfirmasi/Simpan.
-                    2. Jawab singkat, ramah, akurat, dan terstruktur dalam Bahasa Indonesia.
-                    """.trimIndent(),
-                )
-            },
+            systemInstruction = assistantSystemInstruction,
         )
+
+    private val fastAssistantModel: GenerativeModel by lazy {
+        assistantModelFor(FAST_MODEL_ID, ThinkingLevel.MINIMAL)
     }
+
+    private val fallbackAssistantModel: GenerativeModel by lazy {
+        assistantModelFor(PRIMARY_MODEL_ID, ThinkingLevel.LOW)
+    }
+
+    suspend fun refreshAiSecuritySession(): Boolean = refreshAppCheckSession(context)
+
+    suspend fun checkAiSecurityStatus(): AppCheckRefreshResult =
+        refreshAppCheckSessionDetailed(context, forceRefresh = true)
 
     private fun isCascadeAdvanceableFailure(e: Exception): Boolean =
         isCascadeAdvanceableError(e)
 
+    private suspend fun <T> runInteractiveWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        onBeforeRetryOrFallback: () -> Unit = {},
+        block: suspend (GenerativeModel) -> T,
+    ): T {
+        try {
+            return executeWithAppCheckRecovery(
+                refreshToken = { refreshAppCheckSession(context) },
+                onBeforeRetry = onBeforeRetryOrFallback,
+            ) {
+                withTimeout(PRIMARY_INTERACTIVE_TIMEOUT_MS) {
+                    block(primary)
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary interactive model timed out after ${PRIMARY_INTERACTIVE_TIMEOUT_MS}ms; falling back")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isCascadeAdvanceableFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary interactive model hit transient error (${e.message}); falling back", e)
+        }
+
+        onBeforeRetryOrFallback()
+        return executeWithAppCheckRecovery(
+            refreshToken = { refreshAppCheckSession(context) },
+            onBeforeRetry = onBeforeRetryOrFallback,
+        ) {
+            withTimeout(FALLBACK_INTERACTIVE_TIMEOUT_MS) {
+                block(fallback)
+            }
+        }
+    }
+
     /**
-     * Executes an AI audit step across the full 4-model cascade in order:
-     * Gemini Helium -> Gemini 4 Hydrogen -> Gemini 3.8 Flash -> Gemini 3.5 Flash-Lite
-     * with a strict maximum timeout of 90 seconds per model.
+     * Executes an AI audit step across the 3 officially supported Gemini models in order:
+     * Gemini 4 Hydrogen -> Gemini 3.8 Flash -> Gemini 3.5 Flash-Lite
+     * (re-ordered if user picked a preferred starting model) with a strict max timeout of 90s/model.
      */
     private suspend fun <T> runAuditCascade(
         modelMap: Map<LightAiModelOption, GenerativeModel>,
+        preferredModel: LightAiModelOption = LightAiModelOption.HYDROGEN,
         startFromFastOnly: Boolean = false,
+        onBeforeAppCheckRetry: () -> Unit = {},
         onModelAttempt: (option: LightAiModelOption, index1Based: Int, totalModels: Int, isFallback: Boolean) -> Unit,
         block: suspend (GenerativeModel, LightAiModelOption) -> T,
     ): Pair<T, List<LightAiModelOption>> {
         val chain = if (startFromFastOnly) {
             listOf(LightAiModelOption.FLASH_LITE_35)
         } else {
-            AUDIT_MODEL_CASCADE
+            orderedAuditCascade(preferredModel)
         }
         val tried = mutableListOf<LightAiModelOption>()
         var lastError: Exception? = null
@@ -392,8 +460,13 @@ class AiFinancialService(private val context: Context) {
             onModelAttempt(option, index + 1, chain.size, index > 0)
             val model = modelMap.getValue(option)
             try {
-                val result = withTimeout(AUDIT_MODEL_TIMEOUT_MS) {
-                    block(model, option)
+                val result = executeWithAppCheckRecovery(
+                    refreshToken = { refreshAppCheckSession(context) },
+                    onBeforeRetry = onBeforeAppCheckRetry,
+                ) {
+                    withTimeout(AUDIT_MODEL_TIMEOUT_MS) {
+                        block(model, option)
+                    }
                 }
                 return result to tried
             } catch (e: TimeoutCancellationException) {
@@ -411,11 +484,12 @@ class AiFinancialService(private val context: Context) {
             }
         }
 
-        throw lastError ?: IllegalStateException("Seluruh 4 model AI gagal merespons dalam batas waktu 90 detik per model.")
+        throw lastError ?: IllegalStateException("Seluruh model AI gagal merespons dalam batas waktu 90 detik per model.")
     }
 
     suspend fun runDeepFinancialAudit(
         snapshot: AuditRangeSnapshot,
+        preferredModel: LightAiModelOption = LightAiModelOption.HYDROGEN,
         startFromFastOnly: Boolean = false,
         onProgress: (AuditProgressUpdate) -> Unit,
     ): Pair<StructuredAuditReport, String> {
@@ -449,6 +523,7 @@ class AiFinancialService(private val context: Context) {
 
                 val (batchPair, triedList) = runAuditCascade(
                     modelMap = batchScanModels,
+                    preferredModel = preferredModel,
                     startFromFastOnly = startFromFastOnly,
                     onModelAttempt = { option, mIdx, mTotal, isFallback ->
                         val fallbackTag = if (isFallback) " (failover otomatis)" else ""
@@ -494,6 +569,7 @@ class AiFinancialService(private val context: Context) {
 
         val (finalPair, finalTried) = runAuditCascade(
             modelMap = deepReportModels,
+            preferredModel = preferredModel,
             startFromFastOnly = startFromFastOnly,
             onModelAttempt = { option, mIdx, mTotal, isFallback ->
                 val stageTitle = if (useMultiBatch) {
@@ -571,6 +647,7 @@ class AiFinancialService(private val context: Context) {
         val (result, _) = runAuditCascade(
             modelMap = followUpModels,
             startFromFastOnly = false,
+            onBeforeAppCheckRetry = { onChunk("") },
             onModelAttempt = { option, idx, total, isFallback ->
                 if (isFallback) {
                     onChunk("")
@@ -613,14 +690,16 @@ class AiFinancialService(private val context: Context) {
             Teks input: "$rawText"
         """.trimIndent()
 
-        val jsonStr = withTimeout(INTERACTIVE_TIMEOUT_MS) {
+        return runInteractiveWithFallback(
+            primary = fastSmartInputModel,
+            fallback = primarySmartInputModel,
+        ) { model ->
             val sb = StringBuilder()
-            fastSmartInputModel.generateContentStream(prompt).collect { chunk ->
+            model.generateContentStream(prompt).collect { chunk ->
                 sb.append(chunk.text.orEmpty())
             }
-            sb.toString()
+            parseSmartInputJson(sb.toString(), inputMethod, attachmentUri = null)
         }
-        return parseSmartInputJson(jsonStr, inputMethod, attachmentUri = null)
     }
 
     suspend fun parseReceiptPhoto(
@@ -629,36 +708,45 @@ class AiFinancialService(private val context: Context) {
         categories: List<CategoryEntity>,
     ): SmartInputDraft {
         val scaled = scaleBitmapForAi(bitmap, maxDimension = 1280)
-        val todayIso = Formatters.formatIsoDate(System.currentTimeMillis())
-        val incCats = categories.filter { it.isActive && it.transactionType == TransactionType.INCOME }
-            .joinToString(", ") { it.name }
-        val expCats = categories.filter { it.isActive && it.transactionType == TransactionType.EXPENSE }
-            .joinToString(", ") { it.name }
+        try {
+            val todayIso = Formatters.formatIsoDate(System.currentTimeMillis())
+            val incCats = categories.filter { it.isActive && it.transactionType == TransactionType.INCOME }
+                .joinToString(", ") { it.name }
+            val expCats = categories.filter { it.isActive && it.transactionType == TransactionType.EXPENSE }
+                .joinToString(", ") { it.name }
 
-        val inputContent = content {
-            image(scaled)
-            text(
-                """
-                Baca struk/kuitansi transaksi pada gambar ini dan ekstrak ke JSON sesuai skema.
-                Tanggal hari ini (bila tanggal di struk tidak terbaca): $todayIso
-                Kategori PEMASUKAN aktif: $incCats
-                Kategori PENGELUARAN aktif: $expCats
-                Aturan:
-                - Ambil TOTAL akhir pembayaran dalam Rupiah (bilangan bulat positif).
-                - Jika gambar buram, terpotong, atau bukan struk yang terbaca jelas, set isReadable=false dan isi warningMessage dalam Bahasa Indonesia yang sopan.
-                - Jangan mengarang nominal jika tidak terbaca.
-                """.trimIndent(),
-            )
-        }
-
-        val jsonStr = withTimeout(INTERACTIVE_TIMEOUT_MS) {
-            val sb = StringBuilder()
-            fastSmartInputModel.generateContentStream(inputContent).collect { chunk ->
-                sb.append(chunk.text.orEmpty())
+            val inputContent = content {
+                image(scaled)
+                text(
+                    """
+                    Baca struk/kuitansi transaksi pada gambar ini dan ekstrak ke JSON sesuai skema.
+                    Tanggal hari ini (bila tanggal di struk tidak terbaca): $todayIso
+                    Kategori PEMASUKAN aktif: $incCats
+                    Kategori PENGELUARAN aktif: $expCats
+                    Aturan:
+                    - Ambil TOTAL akhir pembayaran dalam Rupiah (bilangan bulat positif).
+                    - Jika gambar buram, terpotong, atau bukan struk yang terbaca jelas, set isReadable=false dan isi warningMessage dalam Bahasa Indonesia yang sopan.
+                    - Jangan mengarang nominal jika tidak terbaca.
+                    """.trimIndent(),
+                )
             }
-            sb.toString()
+
+            // Multimodal OCR uses gemini-4-hydrogen (LOW) with automatic split-timeout failover to gemini-3.5-flash-lite (MINIMAL)
+            return runInteractiveWithFallback(
+                primary = primarySmartInputModel,
+                fallback = fastSmartInputModel,
+            ) { model ->
+                val sb = StringBuilder()
+                model.generateContentStream(inputContent).collect { chunk ->
+                    sb.append(chunk.text.orEmpty())
+                }
+                parseSmartInputJson(sb.toString(), InputMethod.PHOTO_OCR, attachmentUri = attachmentUri)
+            }
+        } finally {
+            if (scaled !== bitmap && !scaled.isRecycled) {
+                scaled.recycle()
+            }
         }
-        return parseSmartInputJson(jsonStr, InputMethod.PHOTO_OCR, attachmentUri = attachmentUri)
     }
 
     suspend fun streamAppAssistantReply(
@@ -677,8 +765,12 @@ class AiFinancialService(private val context: Context) {
             Pertanyaan pengguna: $userQuestion
         """.trimIndent()
 
-        return withTimeout(INTERACTIVE_TIMEOUT_MS) {
-            val chat = fastAssistantModel.startChat(history = sdkHistory)
+        return runInteractiveWithFallback(
+            primary = fastAssistantModel,
+            fallback = fallbackAssistantModel,
+            onBeforeRetryOrFallback = { onChunk("") },
+        ) { model ->
+            val chat = model.startChat(history = sdkHistory)
             val sb = StringBuilder()
             chat.sendMessageStream(contextualPrompt).collect { chunk ->
                 val delta = chunk.text
@@ -687,7 +779,9 @@ class AiFinancialService(private val context: Context) {
                     onChunk(sb.toString())
                 }
             }
-            sb.toString()
+            val result = sb.toString()
+            if (result.isBlank()) throw IllegalStateException("Respons App Assistant kosong.")
+            result
         }
     }
 
@@ -975,6 +1069,11 @@ class AiFinancialService(private val context: Context) {
             else -> "Kritis"
         }
 
+        val executiveSummary = root.optString("executiveSummary", "").trim()
+        if (executiveSummary.isBlank() && spending.isEmpty() && recommendations.isEmpty()) {
+            throw IllegalStateException("Respons laporan audit tidak lengkap atau kosong.")
+        }
+
         return StructuredAuditReport(
             schemaVersion = StructuredAuditReport.CURRENT_SCHEMA_VERSION,
             rangePreset = snapshot.range.preset.name,
@@ -994,7 +1093,7 @@ class AiFinancialService(private val context: Context) {
             healthGrade = root.optString("healthGrade", defaultGrade).ifBlank { defaultGrade },
             leakRiskLevel = LeakRiskLevel.fromRaw(root.optString("leakRiskLevel", "MEDIUM")),
             estimatedSavingsPotentialRp = root.optLong("estimatedSavingsPotentialRp", 0L).coerceAtLeast(0L),
-            executiveSummary = root.optString("executiveSummary", ""),
+            executiveSummary = executiveSummary,
             moneyLeaks = leaks,
             spendingOverview = root.optString("spendingOverview", ""),
             spendingBreakdown = spending,
@@ -1009,11 +1108,14 @@ class AiFinancialService(private val context: Context) {
         )
     }
 
-    private fun parseSmartInputJson(
+    internal fun parseSmartInputJson(
         jsonString: String,
         method: InputMethod,
         attachmentUri: String?,
     ): SmartInputDraft {
+        if (jsonString.isBlank()) {
+            throw IllegalStateException("Respons Smart Input kosong dari layanan AI.")
+        }
         val json = JSONObject(extractJsonObject(jsonString))
         val isReadable = json.optBoolean("isReadable", true)
         val warning = json.optString("warningMessage", "").takeIf { it.isNotBlank() && it != "null" }
@@ -1068,24 +1170,87 @@ class AiFinancialService(private val context: Context) {
 
     companion object {
         /**
-         * Ordered 4-model audit cascade requested by user:
-         * Gemini Helium -> Gemini 4 Hydrogen -> Gemini 3.8 Flash -> Gemini 3.5 Flash-Lite.
+         * Ordered 3-model audit cascade using officially supported Firebase AI Logic Gemini models:
+         * Gemini 4 Hydrogen -> Gemini 3.8 Flash -> Gemini 3.5 Flash-Lite.
          */
         val AUDIT_MODEL_CASCADE: List<LightAiModelOption> = listOf(
-            LightAiModelOption.HELIUM,
             LightAiModelOption.HYDROGEN,
             LightAiModelOption.FLASH_38,
             LightAiModelOption.FLASH_LITE_35,
         )
 
-        /** Maximum timeout per individual model attempt in the 4-model audit cascade (90 seconds). */
+        fun orderedAuditCascade(preferred: LightAiModelOption): List<LightAiModelOption> {
+            return listOf(preferred) + AUDIT_MODEL_CASCADE.filterNot { it == preferred }
+        }
+
+        /** Maximum timeout per individual model attempt in the audit cascade (90 seconds). */
         const val AUDIT_MODEL_TIMEOUT_MS: Long = 90_000L
 
         /** Transaction batch threshold before automatic 100% map-reduce scanning engages. */
         const val AUDIT_BATCH_SIZE: Int = 180
 
+        internal fun isAppCheckError(e: Throwable): Boolean {
+            var current: Throwable? = e
+            var depth = 0
+            while (current != null && depth < 5) {
+                val msg = current.message.orEmpty().lowercase()
+                if (
+                    "app check" in msg ||
+                    "appcheck" in msg ||
+                    ("token is invalid" in msg && ("firebase" in msg || "403" in msg || "attestation" in msg)) ||
+                    "recaptcha" in msg ||
+                    "too many attempts" in msg
+                ) {
+                    return true
+                }
+                current = current.cause
+                depth++
+            }
+            return false
+        }
+
+        internal suspend fun <T> executeWithAppCheckRecovery(
+            refreshToken: suspend () -> Boolean,
+            backoffDelayMs: Long = APP_CHECK_RETRY_BACKOFF_MS,
+            onBeforeRetry: () -> Unit = {},
+            block: suspend () -> T,
+        ): T {
+            return try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isAppCheckError(e)) {
+                    throw e
+                }
+                Log.w(TAG, "Detected App Check token rejection (${e.message}); waiting ${backoffDelayMs}ms for SDK backoff then retrying once.")
+                if (backoffDelayMs > 0L) {
+                    delay(backoffDelayMs)
+                }
+                refreshToken()
+                onBeforeRetry()
+                block()
+            }
+        }
+
+        fun formatUserFriendlyAiError(prefix: String, e: Throwable): String {
+            if (isAppCheckError(e)) {
+                val diag = getAppCheckDiagnosticSummary()
+                val debugBuildNote = if (isSideloadedDebugBuildOnDevice()) {
+                    " Catatan penting: APK ini adalah build Debug yang diinstal langsung di HP fisik — Google Firebase App Check / reCAPTCHA Enterprise dapat menolak verifikasi APK Debug sideload. Untuk penggunaan stabil di HP pribadi, gunakan Release APK dari menu Export/Build APK AI Studio."
+                } else {
+                    ""
+                }
+                return "Verifikasi keamanan AI (Firebase App Check) gagal meski sudah dicoba segarkan otomatis. " +
+                    "Pastikan Tanggal & Waktu Otomatis di HP aktif, koneksi internet stabil (tanpa VPN/DNS pemblokir Google), " +
+                    "dan Google Play Services aktif, lalu tekan Segarkan Sesi AI & Coba Lagi.$debugBuildNote\n\nDetail diagnostik: $diag"
+            }
+            return "$prefix: ${e.localizedMessage ?: "Terjadi kesalahan layanan AI."}"
+        }
+
         internal fun isCascadeAdvanceableError(e: Throwable): Boolean {
             if (e is CancellationException) return false
+            if (isAppCheckError(e)) return false
             val message = e.message.orEmpty().lowercase()
             if (
                 "app check" in message ||

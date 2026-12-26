@@ -1305,7 +1305,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                             } else {
                                 // Use opening balance of the starting month if available and starting on day 1, else 0
                                 val startPeriod = range.startMillis?.let { Formatters.periodKeyFromMillis(it) }
-                                state.monthlyBalances.find { it.periodKey == startPeriod }?.openingBalance ?: 0L
+                                state.monthlyHistory.find { it.periodKey == startPeriod }?.openingBalance ?: 0L
                             }
                             LedgerCalculator.calculateCustomRangeSummary(
                                 rangeKey = range.fileTag,

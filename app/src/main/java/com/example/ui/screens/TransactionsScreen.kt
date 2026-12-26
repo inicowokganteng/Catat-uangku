@@ -595,6 +595,7 @@ fun TransactionDetailDialog(
 ) {
     val semantic = CatatTheme.semantic
     val isInc = transaction.transactionType == TransactionType.INCOME
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -654,7 +655,7 @@ fun TransactionDetailDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = onSoftDelete,
+                    onClick = { showDeleteConfirm = true },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.expense),
                     modifier = Modifier.testTag("tx_detail_delete_button"),
                 ) {
@@ -676,6 +677,80 @@ fun TransactionDetailDialog(
             TextButton(onClick = onDismiss) { Text("Tutup") }
         },
     )
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = semantic.expense,
+                )
+            },
+            title = {
+                Text("Hapus Transaksi?", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Apakah Anda yakin ingin menghapus transaksi berikut?",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Surface(
+                        color = semantic.expenseContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = transaction.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "${Formatters.formatSignedRupiah(transaction.amount, isInc)} • ${Formatters.formatDate(transaction.dateMillis)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.expense,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Text(
+                        "Transaksi akan dipindahkan ke Tempat Sampah dan saldo akan dihitung ulang. Anda masih bisa memulihkannya dari Profil > Tempat Sampah.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onSoftDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.testTag("tx_detail_delete_confirm_button"),
+                ) {
+                    Text("Ya, Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteConfirm = false },
+                    modifier = Modifier.testTag("tx_detail_delete_cancel_button"),
+                ) {
+                    Text("Batal")
+                }
+            },
+        )
+    }
 }
 
 @Composable

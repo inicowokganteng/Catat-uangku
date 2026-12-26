@@ -507,13 +507,13 @@ fun ProfileSettingsScreen(
                     ) {
                         Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Ekspor Laporan PDF (${Formatters.formatPeriodLabel(uiState.selectedPeriodKey)})")
+                        Text("Ekspor Laporan PDF (Pilih Tanggal)")
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onExportCsvPeriod, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("CSV Bulan Ini", maxLines = 1)
+                            Text("CSV Tanggal", maxLines = 1)
                         }
                         OutlinedButton(onClick = onExportCsvAll, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -767,9 +767,11 @@ fun ProfileSettingsScreen(
                         VisualStyle.entries.forEach { style ->
                             val selected = prefs.visualStyle == style
                             val thumbRes = when (style) {
+                                VisualStyle.EXECUTIVE_NAVY -> R.drawable.img_mascot_executive_male
+                                VisualStyle.CARBON_PRO -> R.drawable.img_mascot_carbon_pro
+                                VisualStyle.CLASSIC -> null
                                 VisualStyle.FINTECH_ANIME -> R.drawable.img_mascot_fintech_anime_1798116835595
                                 VisualStyle.COZY_KAWAII -> R.drawable.img_mascot_cozy_kawaii_1798116836778
-                                VisualStyle.CLASSIC -> null
                             }
                             Surface(
                                 onClick = { onUpdateVisualStyle(style) },

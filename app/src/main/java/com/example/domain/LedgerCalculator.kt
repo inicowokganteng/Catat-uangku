@@ -110,12 +110,46 @@ object LedgerCalculator {
         val periodTransactions = allActiveTransactions
             .filter { it.deletedAt == null && it.periodKey == periodKey }
 
-        val openingBalance = monthlyBalance?.openingBalance ?: 0L
-        val openingConfigured = monthlyBalance != null
-        val openingSource = monthlyBalance?.source ?: OpeningBalanceSource.MANUAL
+        return buildSummary(
+            periodKey = periodKey,
+            openingBalance = monthlyBalance?.openingBalance ?: 0L,
+            openingConfigured = monthlyBalance != null,
+            openingSource = monthlyBalance?.source ?: OpeningBalanceSource.MANUAL,
+            filteredTransactions = periodTransactions,
+        )
+    }
 
+    fun calculateCustomRangeSummary(
+        rangeKey: String,
+        startMillis: Long?,
+        endMillis: Long?,
+        openingBalance: Long,
+        openingConfigured: Boolean,
+        allActiveTransactions: List<TransactionEntity>,
+    ): PeriodSummary {
+        val filtered = allActiveTransactions.filter { tx ->
+            tx.deletedAt == null &&
+                (startMillis == null || tx.dateMillis >= startMillis) &&
+                (endMillis == null || tx.dateMillis <= endMillis)
+        }
+        return buildSummary(
+            periodKey = rangeKey,
+            openingBalance = openingBalance,
+            openingConfigured = openingConfigured,
+            openingSource = OpeningBalanceSource.MANUAL,
+            filteredTransactions = filtered,
+        )
+    }
+
+    private fun buildSummary(
+        periodKey: String,
+        openingBalance: Long,
+        openingConfigured: Boolean,
+        openingSource: OpeningBalanceSource,
+        filteredTransactions: List<TransactionEntity>,
+    ): PeriodSummary {
         // Deterministic chronological ordering for running balance (PRD 5.2 & 14.3)
-        val chronological = periodTransactions.sortedWith(
+        val chronological = filteredTransactions.sortedWith(
             compareBy<TransactionEntity> { it.dateMillis }
                 .thenBy { it.createdAt }
                 .thenBy { it.id },
@@ -150,12 +184,12 @@ object LedgerCalculator {
         val netCashflow = totalIncome - totalExpense
 
         val incomeBreakdown = buildCategoryBreakdown(
-            transactions = periodTransactions.filter { it.transactionType == TransactionType.INCOME },
+            transactions = filteredTransactions.filter { it.transactionType == TransactionType.INCOME },
             type = TransactionType.INCOME,
             totalForType = totalIncome,
         )
         val expenseBreakdown = buildCategoryBreakdown(
-            transactions = periodTransactions.filter { it.transactionType == TransactionType.EXPENSE },
+            transactions = filteredTransactions.filter { it.transactionType == TransactionType.EXPENSE },
             type = TransactionType.EXPENSE,
             totalForType = totalExpense,
         )

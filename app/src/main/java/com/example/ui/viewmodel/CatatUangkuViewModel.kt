@@ -118,6 +118,20 @@ data class AppCheckDebugInfo(
     val token: String? = null,
 )
 
+enum class ExportFormat(val label: String, val mimeType: String, val extension: String) {
+    PDF("Laporan PDF", "application/pdf", "pdf"),
+    CSV("Data CSV", "text/csv", "csv"),
+    JSON("Backup JSON", "application/json", "json"),
+}
+
+data class ExportDateRange(
+    val startMillis: Long? = null,
+    val endMillis: Long? = null,
+    val label: String,
+    val fileTag: String,
+    val isCurrentMonth: Boolean = false,
+)
+
 data class CoreLedgerData(
     val categories: List<CategoryEntity> = emptyList(),
     val activeTransactions: List<TransactionEntity> = emptyList(),
@@ -1278,11 +1292,32 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun exportPdfToUri(uri: Uri) {
+    fun exportPdfToUri(uri: Uri, range: ExportDateRange? = null) {
         val state = uiState.value
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    val summary = when {
+                        range == null || range.isCurrentMonth -> state.periodSummary
+                        else -> {
+                            val openingBalance = if (range.startMillis == null && range.endMillis == null) {
+                                0L
+                            } else {
+                                // Use opening balance of the starting month if available and starting on day 1, else 0
+                                val startPeriod = range.startMillis?.let { Formatters.periodKeyFromMillis(it) }
+                                state.monthlyBalances.find { it.periodKey == startPeriod }?.openingBalance ?: 0L
+                            }
+                            LedgerCalculator.calculateCustomRangeSummary(
+                                rangeKey = range.fileTag,
+                                startMillis = range.startMillis,
+                                endMillis = range.endMillis,
+                                openingBalance = openingBalance,
+                                openingConfigured = openingBalance != 0L,
+                                allActiveTransactions = state.activeTransactions,
+                            )
+                        }
+                    }
+                    val customLabel = if (range == null || range.isCurrentMonth) null else range.label
                     val resolver = getApplication<Application>().contentResolver
                     val out = resolver.openOutputStream(uri)
                         ?: throw java.io.IOException("Tidak dapat membuka berkas tujuan PDF.")
@@ -1290,21 +1325,32 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                         BankStylePdfGenerator.generate(
                             outputStream = stream,
                             userName = state.userPreferences.displayName,
-                            summary = state.periodSummary,
+                            summary = summary,
+                            customPeriodLabel = customLabel,
                         )
                     }
                 }
             }
             result.onSuccess { reportId ->
-                showMessage("Laporan PDF ($reportId) berhasil diekspor.")
+                val suffix = range?.let { " (${it.label})" }.orEmpty()
+                showMessage("Laporan PDF $reportId$suffix berhasil diekspor.")
             }.onFailure { err ->
                 showMessage("Gagal mengekspor PDF: ${err.localizedMessage ?: "Kesalahan I/O"}")
             }
         }
     }
 
-    fun exportCsvToUri(uri: Uri, allPeriods: Boolean) {
-        val csv = generateCsvForCurrentPeriod(allPeriods)
+    fun exportCsvToUri(uri: Uri, allPeriods: Boolean = false, range: ExportDateRange? = null) {
+        val list = when {
+            range != null -> uiState.value.activeTransactions.filter { tx ->
+                tx.deletedAt == null &&
+                    (range.startMillis == null || tx.dateMillis >= range.startMillis) &&
+                    (range.endMillis == null || tx.dateMillis <= range.endMillis)
+            }.sortedBy { it.dateMillis }
+            allPeriods -> uiState.value.activeTransactions
+            else -> uiState.value.activeTransactions.filter { it.periodKey == uiState.value.selectedPeriodKey }
+        }
+        val csv = CsvCodec.exportTransactionsToCsv(list)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1317,7 +1363,8 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
             result.onSuccess {
-                showMessage("Ekspor CSV berhasil disimpan.")
+                val rangeInfo = range?.let { " (${list.size} transaksi • ${it.label})" } ?: " (${list.size} transaksi)"
+                showMessage("Ekspor CSV$rangeInfo berhasil disimpan.")
             }.onFailure { err ->
                 showMessage("Gagal mengekspor CSV: ${err.localizedMessage ?: "Kesalahan I/O"}")
             }
@@ -1345,11 +1392,20 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun exportJsonBackupToUri(uri: Uri) {
+    fun exportJsonBackupToUri(uri: Uri, range: ExportDateRange? = null) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val snapshot = repository.exportFullSnapshot()
+                    val fullSnapshot = repository.exportFullSnapshot()
+                    val snapshot = if (range != null && (range.startMillis != null || range.endMillis != null)) {
+                        val filteredTx = fullSnapshot.transactions.filter { tx ->
+                            (range.startMillis == null || tx.dateMillis >= range.startMillis) &&
+                                (range.endMillis == null || tx.dateMillis <= range.endMillis)
+                        }
+                        fullSnapshot.copy(transactions = filteredTx)
+                    } else {
+                        fullSnapshot
+                    }
                     val json = JsonBackupManager.serialize(snapshot)
                     val resolver = getApplication<Application>().contentResolver
                     val out = resolver.openOutputStream(uri)
@@ -1357,11 +1413,17 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                     out.use { stream ->
                         stream.write(json.toByteArray(Charsets.UTF_8))
                     }
+                    snapshot.transactions.size
                 }
             }
-            result.onSuccess {
+            result.onSuccess { txCount ->
                 settingsStore.recordBackupTimestamp()
-                showMessage("Backup JSON penuh berhasil disimpan.")
+                val label = if (range == null || (range.startMillis == null && range.endMillis == null)) {
+                    "penuh ($txCount transaksi)"
+                } else {
+                    "($txCount transaksi • ${range.label})"
+                }
+                showMessage("Backup JSON $label berhasil disimpan.")
             }.onFailure { err ->
                 showMessage("Gagal menyimpan backup JSON: ${err.localizedMessage ?: "Kesalahan I/O"}")
             }

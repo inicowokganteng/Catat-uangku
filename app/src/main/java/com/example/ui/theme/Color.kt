@@ -315,4 +315,88 @@ val CozyDarkSemanticColors = CatatSemanticColors(
     ),
 )
 
+// --- 4. Executive Navy Tokens (Deep Navy & Steel Blue — Masculine Banking) ---
+val ExecutivePrimaryLight = Color(0xFF1B3A6B)
+val ExecutiveOnPrimaryLight = Color(0xFFFFFFFF)
+val ExecutivePrimaryContainerLight = Color(0xFFD6E4F8)
+val ExecutiveOnPrimaryContainerLight = Color(0xFF0A1D3D)
+
+val ExecutiveBackgroundLight = Color(0xFFF3F6FA)
+val ExecutiveSurfaceVariantLight = Color(0xFFE2E8F2)
+val ExecutiveSurfaceContainerLowLight = Color(0xFFF9FBFE)
+val ExecutiveSurfaceContainerLight = Color(0xFFEDF2F8)
+val ExecutiveSurfaceContainerHighLight = Color(0xFFE4EBF4)
+val ExecutiveSurfaceContainerHighestLight = Color(0xFFDAE3F0)
+
+val ExecutivePrimaryDark = Color(0xFF7BB3F5)
+val ExecutiveOnPrimaryDark = Color(0xFF07254C)
+val ExecutivePrimaryContainerDark = Color(0xFF153461)
+val ExecutiveOnPrimaryContainerDark = Color(0xFFD6E4F8)
+
+val ExecutiveBackgroundDark = Color(0xFF0A0F18)
+val ExecutiveSurfaceVariantDark = Color(0xFF182233)
+val ExecutiveSurfaceContainerLowestDark = Color(0xFF060A11)
+val ExecutiveSurfaceContainerLowDark = Color(0xFF101724)
+val ExecutiveSurfaceContainerDark = Color(0xFF151E2E)
+val ExecutiveSurfaceContainerHighDark = Color(0xFF1C273B)
+val ExecutiveSurfaceContainerHighestDark = Color(0xFF24324A)
+
+// --- 5. Carbon Pro Tokens (Matte Charcoal Graphite & Sharp Emerald) ---
+val CarbonPrimaryLight = Color(0xFF1E293B)
+val CarbonOnPrimaryLight = Color(0xFFFFFFFF)
+val CarbonPrimaryContainerLight = Color(0xFFDCE3EC)
+val CarbonOnPrimaryContainerLight = Color(0xFF0F172A)
+
+val CarbonBackgroundLight = Color(0xFFF4F5F7)
+val CarbonSurfaceVariantLight = Color(0xFFE4E7EC)
+val CarbonSurfaceContainerLowLight = Color(0xFFFAFAFB)
+val CarbonSurfaceContainerLight = Color(0xFFEEF0F3)
+val CarbonSurfaceContainerHighLight = Color(0xFFE6E9EE)
+val CarbonSurfaceContainerHighestLight = Color(0xFFDCE0E6)
+
+val CarbonPrimaryDark = Color(0xFF34D399)
+val CarbonOnPrimaryDark = Color(0xFF052E1E)
+val CarbonPrimaryContainerDark = Color(0xFF143D30)
+val CarbonOnPrimaryContainerDark = Color(0xFFC8F7E3)
+
+val CarbonBackgroundDark = Color(0xFF0C0E10)
+val CarbonSurfaceVariantDark = Color(0xFF1C2024)
+val CarbonSurfaceContainerLowestDark = Color(0xFF07080A)
+val CarbonSurfaceContainerLowDark = Color(0xFF131619)
+val CarbonSurfaceContainerDark = Color(0xFF181C20)
+val CarbonSurfaceContainerHighDark = Color(0xFF20252A)
+val CarbonSurfaceContainerHighestDark = Color(0xFF292F36)
+
+val ExecutiveLightSemanticColors = LightSemanticColors.copy(
+    heroStart = Color(0xFF0F2547),
+    heroEnd = Color(0xFF1E4E79),
+    info = Color(0xFF1B3A6B),
+    infoContainer = Color(0xFFDCE8FA),
+    onInfoContainer = Color(0xFF0B2245),
+)
+
+val ExecutiveDarkSemanticColors = DarkSemanticColors.copy(
+    heroStart = Color(0xFF0B1C38),
+    heroEnd = Color(0xFF163A5F),
+    info = Color(0xFF7BB3F5),
+    infoContainer = Color(0xFF12284A),
+    onInfoContainer = Color(0xFFD6E4F8),
+)
+
+val CarbonLightSemanticColors = LightSemanticColors.copy(
+    heroStart = Color(0xFF181C20),
+    heroEnd = Color(0xFF144536),
+    info = Color(0xFF1E293B),
+    infoContainer = Color(0xFFE2E8F0),
+    onInfoContainer = Color(0xFF0F172A),
+)
+
+val CarbonDarkSemanticColors = DarkSemanticColors.copy(
+    heroStart = Color(0xFF121518),
+    heroEnd = Color(0xFF0E3A2C),
+    info = Color(0xFF34D399),
+    infoContainer = Color(0xFF113529),
+    onInfoContainer = Color(0xFFC8F7E3),
+)
+
 val LocalSemanticColors = staticCompositionLocalOf { FintechLightSemanticColors }

@@ -27,10 +27,12 @@ object BankStylePdfGenerator {
         userName: String,
         summary: PeriodSummary,
         generatedAtMillis: Long = System.currentTimeMillis(),
+        customPeriodLabel: String? = null,
     ): String {
-        val reportId = "CU-${summary.periodKey.replace("-", "")}-${UUID.randomUUID().toString().take(6).uppercase()}"
+        val cleanKey = summary.periodKey.filter { it.isLetterOrDigit() }.take(14).ifBlank { "CUSTOM" }
+        val reportId = "CU-$cleanKey-${UUID.randomUUID().toString().take(6).uppercase()}"
         val generatedLabel = Formatters.formatDateTimeWithZone(generatedAtMillis)
-        val periodLabel = Formatters.formatPeriodLabel(summary.periodKey)
+        val periodLabel = customPeriodLabel?.takeIf { it.isNotBlank() } ?: Formatters.formatPeriodLabel(summary.periodKey)
 
         val document = PdfDocument()
         try {

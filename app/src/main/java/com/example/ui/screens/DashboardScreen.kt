@@ -270,9 +270,11 @@ fun DashboardScreen(
         item {
             val heroShape = RoundedCornerShape(if (isCozy) 28.dp else 24.dp)
             val mascotRes = when (visualStyle) {
+                VisualStyle.EXECUTIVE_NAVY -> R.drawable.img_mascot_executive_male
+                VisualStyle.CARBON_PRO -> R.drawable.img_mascot_carbon_pro
+                VisualStyle.CLASSIC -> null
                 VisualStyle.FINTECH_ANIME -> R.drawable.img_mascot_fintech_anime_1798116835595
                 VisualStyle.COZY_KAWAII -> R.drawable.img_mascot_cozy_kawaii_1798116836778
-                VisualStyle.CLASSIC -> null
             }
 
             Box(

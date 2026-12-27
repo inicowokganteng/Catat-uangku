@@ -101,7 +101,7 @@ data class AssistantChatMessage(
     val timestamp: Long = System.currentTimeMillis(),
 )
 
-private data class BatchAuditSummary(
+internal data class BatchAuditSummary(
     val batchIndex: Int,
     val totalBatches: Int,
     val startTxNumber: Int,

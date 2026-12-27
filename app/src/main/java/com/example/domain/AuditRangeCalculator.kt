@@ -677,14 +677,22 @@ object AuditRangeCalculator {
         else -> "Kritis"
     }
 
+    private val MERCHANT_NOISE_WORDS = setOf(
+        "pagi", "siang", "sore", "malam", "tadi", "lagi", "harian", "mingguan", "beli", "bayar", "di", "ke",
+    )
+
     private fun normalizeMerchantKey(description: String, fallbackCategory: String): String {
         val cleaned = description
             .lowercase(Locale.ROOT)
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        val key = cleaned.split(" ").take(3).joinToString(" ")
-        return key.ifBlank { fallbackCategory.lowercase(Locale.ROOT) }
+        val tokens = cleaned.split(" ")
+            .filter { it.isNotBlank() && it !in MERCHANT_NOISE_WORDS }
+        val key = tokens.take(2).joinToString(" ")
+        return key.ifBlank {
+            cleaned.split(" ").take(2).joinToString(" ").ifBlank { fallbackCategory.lowercase(Locale.ROOT) }
+        }
     }
 
     private fun detectOutlierExpenses(expenses: List<TransactionEntity>): List<OutlierTransactionSignal> {

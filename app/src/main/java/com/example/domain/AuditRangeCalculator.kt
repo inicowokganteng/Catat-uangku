@@ -235,6 +235,18 @@ object AuditRangeCalculator {
         val microLeaks = detectMicroLeakClusters(expenseList)
         val outliers = detectOutlierExpenses(expenseList)
         val duplicateHints = detectDuplicateHints(matched)
+        val impulsiveBursts = detectImpulsiveBurstDays(expenseList, avgDailyExpense)
+        val earlyHalfShare = calculateEarlyHalfExpenseShare(
+            expenses = expenseList,
+            startMillis = range.startMillis,
+            endMillis = range.endMillis,
+            totalExpense = totalExpense,
+        )
+        val categoryDeltas = buildCategoryPeriodDeltas(
+            currentExpenseBreakdown = expenseBreakdown,
+            previousTransactions = prevTransactions,
+            hasPreviousData = hasPrevData,
+        )
 
         // Collect all overlapping YYYY-MM periods in range to gather matching Budgets
         val overlappingPeriods = collectOverlappingPeriodKeys(range.startMillis, range.endMillis)
@@ -248,6 +260,24 @@ object AuditRangeCalculator {
 
         val debtPaidMap = debtInstallments.groupBy { it.debtId }
             .mapValues { (_, list) -> list.sumOf { it.amount.coerceAtLeast(0L) } }
+        val activeDebtIds = debts.filter { it.debtType == com.example.data.local.DebtType.DEBT }
+            .map { it.id }
+            .toSet()
+        val debtPaidInRangeRp = debtInstallments
+            .filter { it.debtId in activeDebtIds && it.paidDateMillis in range.startMillis..range.endMillis }
+            .sumOf { it.amount.coerceAtLeast(0L) }
+
+        val deterministicHealth = calculateDeterministicHealth(
+            totalIncome = totalIncome,
+            totalExpense = totalExpense,
+            savingsRatePercent = savingsRate,
+            microLeaks = microLeaks,
+            impulsiveBursts = impulsiveBursts,
+            budgets = rangeBudgets,
+            debts = debts,
+            debtPaidById = debtPaidMap,
+            debtPaidInRangeRp = debtPaidInRangeRp,
+        )
 
         val fingerprint = computeRangeFingerprint(
             range = range,
@@ -290,6 +320,11 @@ object AuditRangeCalculator {
             debts = debts,
             debtPaidById = debtPaidMap,
             dataFingerprint = fingerprint,
+            categoryDeltas = categoryDeltas,
+            impulsiveBurstDays = impulsiveBursts,
+            earlyHalfExpenseSharePercent = earlyHalfShare,
+            debtPaidInRangeRp = debtPaidInRangeRp,
+            deterministicHealth = deterministicHealth,
         )
     }
 
@@ -316,42 +351,330 @@ object AuditRangeCalculator {
             .sortedByDescending { it.totalAmount }
     }
 
+    private val SILENT_FEE_KEYWORDS = listOf(
+        "admin", "biaya layanan", "ongkir", "parkir", "top up", "topup", "tarik tunai", "transfer", "materai",
+    )
+
+    /**
+     * Builds mutually-exclusive (non-overlapping) verified leak clusters across 100% of small/silent expenses.
+     * Every transaction ID is counted in at most ONE cluster so summing cluster totals NEVER double-counts Rupiah.
+     */
     private fun detectMicroLeakClusters(expenses: List<TransactionEntity>): List<MicroLeakCluster> {
         val smallExpenses = expenses.filter { it.amount in 1L..MICRO_EXPENSE_THRESHOLD_RP }
         if (smallExpenses.isEmpty()) return emptyList()
 
+        val claimedIds = hashSetOf<String>()
+        val rawClusters = mutableListOf<MicroLeakCluster>()
+
+        // 1. Silent fee / friction leak cluster (admin, ongkir, parkir, biaya layanan)
+        val silentFeeTxs = smallExpenses.filter { tx ->
+            val hay = "${tx.description} ${tx.notes}".lowercase(Locale.ROOT)
+            SILENT_FEE_KEYWORDS.any { kw -> hay.contains(kw) }
+        }
+        if (silentFeeTxs.size >= 2) {
+            claimedIds.addAll(silentFeeTxs.map { it.id })
+            val total = silentFeeTxs.sumOf { it.amount.coerceAtLeast(0L) }
+            val topCat = silentFeeTxs.groupBy { it.categoryNameSnapshot.ifBlank { "Lainnya" } }
+                .maxByOrNull { it.value.size }?.key ?: "Lainnya"
+            rawClusters.add(
+                MicroLeakCluster(
+                    patternLabel = "Biaya Admin, Ongkir & Parkir Kecil",
+                    categoryName = topCat,
+                    count = silentFeeTxs.size,
+                    totalAmount = total,
+                    averageAmount = total / silentFeeTxs.size,
+                    isSilentFee = true,
+                ),
+            )
+        }
+
+        // 2. Specific merchant / repeated description clusters (only from unclaimed small expenses)
         val byDesc = smallExpenses
+            .filter { it.id !in claimedIds }
             .groupBy { normalizeMerchantKey(it.description, it.categoryNameSnapshot) }
             .filter { (_, list) -> list.size >= 2 }
-            .map { (_, list) ->
-                val total = list.sumOf { it.amount.coerceAtLeast(0L) }
+            .entries
+            .sortedByDescending { (_, list) -> list.sumOf { it.amount.coerceAtLeast(0L) } }
+
+        for ((_, list) in byDesc) {
+            claimedIds.addAll(list.map { it.id })
+            val total = list.sumOf { it.amount.coerceAtLeast(0L) }
+            val first = list.first()
+            rawClusters.add(
                 MicroLeakCluster(
-                    patternLabel = list.first().description.ifBlank { list.first().categoryNameSnapshot },
-                    categoryName = list.first().categoryNameSnapshot,
+                    patternLabel = first.description.ifBlank { first.categoryNameSnapshot },
+                    categoryName = first.categoryNameSnapshot.ifBlank { "Lainnya" },
                     count = list.size,
                     totalAmount = total,
                     averageAmount = total / list.size,
-                )
-            }
+                ),
+            )
+        }
 
-        val bySmallCategory = smallExpenses
+        // 3. Remaining scattered micro-expenses grouped by category (3+ unclaimed small expenses)
+        val byRemainingCategory = smallExpenses
+            .filter { it.id !in claimedIds }
             .groupBy { it.categoryNameSnapshot.ifBlank { "Lainnya" } }
             .filter { (_, list) -> list.size >= 3 }
-            .map { (cat, list) ->
-                val total = list.sumOf { it.amount.coerceAtLeast(0L) }
+
+        for ((cat, list) in byRemainingCategory) {
+            claimedIds.addAll(list.map { it.id })
+            val total = list.sumOf { it.amount.coerceAtLeast(0L) }
+            rawClusters.add(
                 MicroLeakCluster(
-                    patternLabel = "Transaksi kecil berulang ($cat)",
+                    patternLabel = "Pengeluaran kecil tersebar ($cat)",
                     categoryName = cat,
                     count = list.size,
                     totalAmount = total,
                     averageAmount = total / list.size,
-                )
-            }
+                ),
+            )
+        }
 
-        return (byDesc + bySmallCategory)
-            .distinctBy { "${it.categoryName}|${it.patternLabel.lowercase(Locale.ROOT)}" }
+        return rawClusters
             .sortedByDescending { it.totalAmount }
-            .take(12)
+            .take(8)
+            .mapIndexed { idx, cluster ->
+                cluster.copy(id = "LEAK_${idx + 1}")
+            }
+    }
+
+    private fun detectImpulsiveBurstDays(
+        expenses: List<TransactionEntity>,
+        averageDailyExpense: Long,
+    ): List<ImpulsiveBurstDaySignal> {
+        if (expenses.size < 3) return emptyList()
+        val byDay = expenses.groupBy { Formatters.formatIsoDate(it.dateMillis) }
+        return byDay.entries
+            .mapNotNull { (dayIso, dayTxs) ->
+                if (dayTxs.size < 3) return@mapNotNull null
+                val dayTotal = dayTxs.sumOf { it.amount.coerceAtLeast(0L) }
+                val ratio = if (averageDailyExpense > 0L) {
+                    dayTotal.toDouble() / averageDailyExpense.toDouble()
+                } else {
+                    1.0
+                }
+                // Flag days with >= 4 transactions OR (>= 3 transactions AND >= 1.35x average daily spend)
+                if (dayTxs.size >= 4 || ratio >= 1.35) {
+                    val topCats = dayTxs
+                        .groupBy { it.categoryNameSnapshot.ifBlank { "Lainnya" } }
+                        .entries
+                        .sortedByDescending { (_, l) -> l.sumOf { it.amount.coerceAtLeast(0L) } }
+                        .take(2)
+                        .joinToString(", ") { it.key }
+                    ImpulsiveBurstDaySignal(
+                        dateIso = dayIso,
+                        transactionCount = dayTxs.size,
+                        totalAmount = dayTotal,
+                        topCategories = topCats,
+                        ratioToDailyAverage = ratio,
+                    )
+                } else {
+                    null
+                }
+            }
+            .sortedWith(
+                compareByDescending<ImpulsiveBurstDaySignal> { it.transactionCount }
+                    .thenByDescending { it.totalAmount },
+            )
+            .take(6)
+    }
+
+    private fun calculateEarlyHalfExpenseShare(
+        expenses: List<TransactionEntity>,
+        startMillis: Long,
+        endMillis: Long,
+        totalExpense: Long,
+    ): Double {
+        if (expenses.isEmpty() || totalExpense <= 0L || endMillis <= startMillis) return 0.0
+        val midMillis = startMillis + ((endMillis - startMillis) / 2L)
+        val earlySum = expenses.filter { it.dateMillis <= midMillis }
+            .sumOf { it.amount.coerceAtLeast(0L) }
+        return (earlySum.toDouble() / totalExpense.toDouble()) * 100.0
+    }
+
+    private fun buildCategoryPeriodDeltas(
+        currentExpenseBreakdown: List<CategoryBreakdown>,
+        previousTransactions: List<TransactionEntity>,
+        hasPreviousData: Boolean,
+    ): List<CategoryPeriodDelta> {
+        if (!hasPreviousData) return emptyList()
+        val prevExpenseByCat = previousTransactions
+            .filter { it.transactionType == TransactionType.EXPENSE }
+            .groupBy { it.categoryNameSnapshot.ifBlank { "Lainnya" } }
+            .mapValues { (_, list) -> list.sumOf { it.amount.coerceAtLeast(0L) } }
+
+        val allCats = (currentExpenseBreakdown.map { it.categoryName } + prevExpenseByCat.keys).distinct()
+        val currMap = currentExpenseBreakdown.associateBy { it.categoryName }
+
+        return allCats.mapNotNull { cat ->
+            val curr = currMap[cat]
+            val currAmt = curr?.totalAmount ?: 0L
+            val currCount = curr?.transactionCount ?: 0
+            val prevAmt = prevExpenseByCat[cat] ?: 0L
+            if (currAmt == 0L && prevAmt == 0L) return@mapNotNull null
+            val delta = currAmt - prevAmt
+            val deltaPct = if (prevAmt > 0L) {
+                (delta.toDouble() / prevAmt.toDouble()) * 100.0
+            } else {
+                null
+            }
+            CategoryPeriodDelta(
+                categoryName = cat,
+                currentAmount = currAmt,
+                currentCount = currCount,
+                previousAmount = prevAmt,
+                deltaAmount = delta,
+                deltaPercent = deltaPct,
+            )
+        }
+            .sortedByDescending { abs(it.deltaAmount) }
+            .take(8)
+    }
+
+    /**
+     * 100% Deterministic Financial Health Scoring in Kotlin (zero LLM guesswork).
+     * Pillars (0..100):
+     * 1. Cashflow & Savings Rate: 0..40 pts
+     * 2. Leak & Impulse Control: 0..25 pts
+     * 3. Budget Discipline: 0..20 pts
+     * 4. Debt Burden / Obligation Control: 0..15 pts
+     */
+    internal fun calculateDeterministicHealth(
+        totalIncome: Long,
+        totalExpense: Long,
+        savingsRatePercent: Double?,
+        microLeaks: List<MicroLeakCluster>,
+        impulsiveBursts: List<ImpulsiveBurstDaySignal>,
+        budgets: List<BudgetStatus>,
+        debts: List<DebtReceivableEntity>,
+        debtPaidById: Map<String, Long>,
+        debtPaidInRangeRp: Long,
+    ): DeterministicHealthAssessment {
+        val verifiedLeakTotal = microLeaks.sumOf { it.totalAmount.coerceAtLeast(0L) }
+            .coerceAtMost(totalExpense)
+        val leakSharePct = if (totalExpense > 0L) {
+            (verifiedLeakTotal.toDouble() / totalExpense.toDouble()) * 100.0
+        } else {
+            0.0
+        }
+        val expenseToIncomePct = if (totalIncome > 0L) {
+            (totalExpense.toDouble() / totalIncome.toDouble()) * 100.0
+        } else {
+            null
+        }
+        val dsrPct = if (totalIncome > 0L && debtPaidInRangeRp > 0L) {
+            (debtPaidInRangeRp.toDouble() / totalIncome.toDouble()) * 100.0
+        } else {
+            null
+        }
+
+        // Pillar 1: Cashflow & Savings Rate (max 40)
+        val cashflowPts = when {
+            totalIncome <= 0L && totalExpense <= 0L -> 25
+            totalIncome <= 0L && totalExpense > 0L -> 12
+            else -> {
+                val sr = savingsRatePercent ?: 0.0
+                when {
+                    sr >= 30.0 -> 40
+                    sr >= 20.0 -> 35
+                    sr >= 10.0 -> 28
+                    sr >= 0.0 -> 20
+                    sr >= -15.0 -> 10
+                    else -> 3
+                }
+            }
+        }
+
+        // Pillar 2: Leak & Impulse Control (max 25)
+        val baseLeakPts = when {
+            totalExpense <= 0L -> 25
+            leakSharePct <= 5.0 -> 25
+            leakSharePct <= 12.0 -> 20
+            leakSharePct <= 20.0 -> 14
+            leakSharePct <= 30.0 -> 9
+            else -> 5
+        }
+        val impulsePenalty = (impulsiveBursts.size * 2).coerceAtMost(6)
+        val leakPts = (baseLeakPts - impulsePenalty).coerceAtLeast(2)
+
+        val leakRiskLevel = when {
+            totalExpense <= 0L -> LeakRiskLevel.LOW
+            leakSharePct >= 18.0 || impulsiveBursts.size >= 4 -> LeakRiskLevel.HIGH
+            leakSharePct >= 8.0 || verifiedLeakTotal >= 250_000L || impulsiveBursts.size >= 2 -> LeakRiskLevel.MEDIUM
+            else -> LeakRiskLevel.LOW
+        }
+
+        // Pillar 3: Budget Discipline (max 20)
+        val budgetPts = if (budgets.isEmpty()) {
+            // Neutral baseline when user hasn't configured budgets yet
+            14
+        } else {
+            val exceeded = budgets.count { it.alertLevel == BudgetAlertLevel.EXCEEDED_100 }
+            val warning = budgets.count { it.alertLevel == BudgetAlertLevel.WARNING_80 }
+            when {
+                exceeded == 0 && warning == 0 -> 20
+                exceeded == 0 -> (18 - (warning * 2)).coerceAtLeast(12)
+                else -> (12 - (exceeded * 4)).coerceAtLeast(3)
+            }
+        }
+
+        // Pillar 4: Debt Control (max 15)
+        val activeDebts = debts.filter {
+            it.debtType == com.example.data.local.DebtType.DEBT && !it.isSettled
+        }
+        val remainingActiveDebtRp = activeDebts.sumOf { d ->
+            (d.principalAmount - (debtPaidById[d.id] ?: 0L)).coerceAtLeast(0L)
+        }
+        val nowMs = System.currentTimeMillis()
+        val overdueDebtCount = activeDebts.count { d ->
+            val rem = (d.principalAmount - (debtPaidById[d.id] ?: 0L)).coerceAtLeast(0L)
+            rem > 0L && d.dueDateMillis != null && d.dueDateMillis < nowMs
+        }
+        val debtPts = when {
+            remainingActiveDebtRp <= 0L -> 15
+            overdueDebtCount > 0 -> 5
+            dsrPct != null && dsrPct > 35.0 -> 6
+            totalIncome > 0L && remainingActiveDebtRp > totalIncome -> 8
+            else -> 12
+        }
+
+        val totalScore = (cashflowPts + leakPts + budgetPts + debtPts).coerceIn(0, 100)
+        val grade = gradeForHealthScore(totalScore)
+
+        // Realistic savings cap derived strictly from actual verified leaks & over-budget amounts
+        val overBudgetTotal = budgets.sumOf { it.overBudgetAmount.coerceAtLeast(0L) }
+        val realisticFromLeaks = (verifiedLeakTotal * 60L) / 100L // 60% of micro-leaks is realistically cuttable
+        val realisticFromOverBudget = (overBudgetTotal * 75L) / 100L
+        val baselineFlex = (totalExpense * 15L) / 100L
+        val recommendedPotential = maxOf(realisticFromLeaks, realisticFromOverBudget)
+            .let { if (it > 0L) it else (totalExpense * 8L) / 100L }
+            .coerceAtMost((totalExpense * 35L) / 100L)
+        val hardCap = maxOf(verifiedLeakTotal, overBudgetTotal, baselineFlex)
+            .coerceAtMost((totalExpense * 40L) / 100L)
+
+        val pillarSummary = "Skor $totalScore/100 ($grade) = Arus Kas $cashflowPts/40 + Kontrol Kebocoran/Impulsif $leakPts/25 + Disiplin Anggaran $budgetPts/20 + Beban Utang $debtPts/15"
+
+        return DeterministicHealthAssessment(
+            healthScore = totalScore,
+            healthGrade = grade,
+            leakRiskLevel = leakRiskLevel,
+            verifiedLeakTotalRp = verifiedLeakTotal,
+            verifiedLeakSharePercent = leakSharePct,
+            expenseToIncomePercent = expenseToIncomePct,
+            debtServiceRatioPercent = dsrPct,
+            maxRealisticSavingsCapRp = hardCap,
+            recommendedSavingsPotentialRp = recommendedPotential,
+            pillarSummary = pillarSummary,
+        )
+    }
+
+    fun gradeForHealthScore(score: Int): String = when {
+        score >= 85 -> "Sangat Sehat"
+        score >= 70 -> "Sehat"
+        score >= 55 -> "Stabil"
+        score >= 40 -> "Perlu Perhatian"
+        else -> "Kritis"
     }
 
     private fun normalizeMerchantKey(description: String, fallbackCategory: String): String {

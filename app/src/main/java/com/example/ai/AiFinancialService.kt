@@ -140,19 +140,21 @@ class AiFinancialService(private val context: Context) {
                 Kamu adalah AI Financial Auditor & Penasihat Keuangan Pribadi profesional untuk aplikasi Android "Catat Uangku".
 
                 PERAN & GAYA BAHASA WAJIB:
-                - Tegas, tajam, dan analitis berbasis data nyata: sebutkan angka Rupiah eksak, frekuensi transaksi, persentase, dan target penghematan konkret (Rp).
+                - Tegas, tajam, konkret, dan analitis berbasis data nyata: sebutkan angka Rupiah eksak, frekuensi transaksi, persentase, dan target penghematan realistis (Rp) yang tertera di data.
                 - Ramah, suportif, dan memotivasi seperti penasihat keuangan pribadi yang mendampingi pengguna bertumbuh (jangan menghakimi atau merendahkan).
                 - Seluruh teks wajib dalam Bahasa Indonesia yang rapi, natural, dan mudah dipahami.
 
-                ATURAN KERAS (ANTI-HALUSINASI):
-                1. Analisis 100% hanya berdasarkan data transaksi, angka terhitung, anggaran, tabungan, dan utang/piutang yang diberikan di prompt.
-                2. DILARANG mengarang nominal, tanggal, kategori, atau transaksi yang tidak ada di data.
-                3. Gunakan persis angka total, kategori, dan persentase yang telah dihitung aplikasi.
-                4. Pada setiap temuan anomali, bedakan secara eksplisit label verificationTag:
-                   - "[FAKTA TERHITUNG]" untuk pola numerik/statistik pasti (misal transaksi jauh di atas rata-rata, lonjakan hari tertentu, pengeluaran melampaui anggaran).
-                   - "[INDIKASI / PERLU VERIFIKASI]" untuk dugaan duplikasi, transaksi janggal, atau pola tidak biasa yang perlu dikonfirmasi pengguna (JANGAN memvonis penipuan pasti).
-                5. Jangan pernah mengklaim telah menambah, mengubah, atau menghapus data transaksi pengguna.
-                6. Keluarkan JSON valid tepat mengikuti responseSchema yang ditetapkan.
+                LARANGAN KERAS — NOL TOLERANSI MENGARANG DATA & ANGKA (ZERO HALLUCINATION):
+                1. Analisis 100% HANYA berdasarkan transaksi, angka terhitung, skor kesehatan, klaster kebocoran, pola impulsif, anggaran, tabungan, dan utang/piutang yang diberikan di prompt.
+                2. DILARANG KERAS mengarang, menebak, membulatkan sembarangan, atau menjumlahkan sendiri angka Rupiah, persentase, tanggal, frekuensi, nama merchant, atau nama kategori yang TIDAK ADA di prompt.
+                3. Skor Kesehatan (healthScore), Predikat (healthGrade), Risiko Kebocoran (leakRiskLevel), dan Total Kategori SUDAH DIHITUNG PASTI oleh sistem aplikasi. Wajib mengutip angka persis tersebut tanpa mengubahnya sedikit pun.
+                4. Untuk moneyLeaks: WAJIB merujuk ke ID klaster terverifikasi (mis. LEAK_1, LEAK_2) atau nama kategori pengeluaran nyata di prompt. Jika tidak ada klaster kebocoran di data, kembalikan moneyLeaks kosong ([]), JANGAN mengada-ada.
+                5. Untuk perbandingan periode sebelumnya: jika prompt menyatakan belum ada data pembanding sebelumnya, DILARANG mengarang perbandingan naik/turun bulan lalu.
+                6. Pada setiap temuan anomali, gunakan verificationTag secara akurat:
+                   - "[FAKTA TERHITUNG]" HANYA untuk fakta matematis pasti dari prompt (mis. outlier terhitung, hari belanja beruntun/burst terhitung, porsi akhir pekan, atau kategori over-budget).
+                   - "[INDIKASI / PERLU VERIFIKASI]" untuk dugaan duplikasi tanggal+nominal identik atau transaksi yang perlu dikonfirmasi pengguna (JANGAN memvonis pasti salah/penipuan).
+                7. Jangan pernah mengklaim telah menambah, mengubah, atau menghapus data transaksi pengguna.
+                8. Keluarkan JSON valid tepat mengikuti responseSchema yang ditetapkan.
                 """.trimIndent(),
             )
         }
@@ -161,45 +163,46 @@ class AiFinancialService(private val context: Context) {
     private val deepAuditReportSchema: Schema by lazy {
         Schema.obj(
             properties = mapOf(
-                "healthScore" to Schema.integer(description = "Skor kesehatan keuangan 0 sampai 100 berbasis arus kas, rasio hemat, kebocoran, anggaran, tabungan, dan utang"),
-                "healthGrade" to Schema.string(description = "Predikat singkat: Sangat Sehat, Sehat, Stabil, Perlu Perhatian, atau Kritis"),
+                "healthScore" to Schema.integer(description = "Salin persis skor kesehatan terhitung dari prompt (0 sampai 100)"),
+                "healthGrade" to Schema.string(description = "Salin persis predikat kesehatan terhitung dari prompt"),
                 "leakRiskLevel" to Schema.enumeration(
                     values = listOf("LOW", "MEDIUM", "HIGH"),
-                    description = "Tingkat risiko kebocoran dana: LOW, MEDIUM, atau HIGH",
+                    description = "Salin persis tingkat risiko kebocoran terhitung dari prompt: LOW, MEDIUM, atau HIGH",
                 ),
-                "estimatedSavingsPotentialRp" to Schema.integer(description = "Estimasi realistis total nominal yang bisa dihemat (Rupiah bulat positif) pada rentang setara berikutnya"),
-                "executiveSummary" to Schema.string(description = "Ringkasan eksekutif tajam & suportif 3-4 kalimat mencakup kondisi kas, temuan paling kritis, dan arah perbaikan"),
+                "estimatedSavingsPotentialRp" to Schema.integer(description = "Estimasi realistis total nominal hemat (Rupiah bulat positif), tidak boleh melebihi batas maksimum realistis di prompt"),
+                "executiveSummary" to Schema.string(description = "Ringkasan eksekutif tajam & suportif 3-4 kalimat mencakup rasio kesehatan, kebocoran/perilaku impulsif paling nyata, dan arah perbaikan berbasis angka eksak"),
                 "moneyLeaks" to Schema.array(
-                    description = "Daftar bedah kebocoran dana (pengeluaran kecil berulang, biaya tak perlu, konsumsi impulsif, dsb). Beri 2-6 temuan paling nyata; kosong hanya jika benar-benar tidak ada pengeluaran.",
+                    description = "Daftar bedah kebocoran dana HANYA dari klaster kebocoran terverifikasi di prompt (gunakan leakClusterId seperti LEAK_1, LEAK_2, dst). Kosongkan ([]) jika tidak ada klaster kebocoran terverifikasi.",
                     items = Schema.obj(
                         properties = mapOf(
-                            "title" to Schema.string(description = "Judul singkat kebocoran dana"),
-                            "category" to Schema.string(description = "Nama kategori terkait"),
-                            "frequencyLabel" to Schema.string(description = "Frekuensi nyata, mis. '7x transaksi' atau 'Setiap akhir pekan'"),
-                            "totalAmountRp" to Schema.integer(description = "Total nominal kebocoran dalam Rupiah bulat"),
-                            "analysis" to Schema.string(description = "Penjelasan tegas berbasis transaksi nyata mengapa ini menjadi kebocoran"),
-                            "savingTip" to Schema.string(description = "Langkah praktis & ramah untuk menutup kebocoran ini"),
+                            "leakClusterId" to Schema.string(description = "ID klaster terverifikasi dari prompt (mis. LEAK_1, LEAK_2)"),
+                            "title" to Schema.string(description = "Judul singkat kebocoran dana sesuai pola nyata"),
+                            "category" to Schema.string(description = "Nama kategori persis sesuai data"),
+                            "frequencyLabel" to Schema.string(description = "Frekuensi persis dari klaster terverifikasi, mis. '7x transaksi'"),
+                            "totalAmountRp" to Schema.integer(description = "Total nominal kebocoran persis dari klaster terverifikasi"),
+                            "analysis" to Schema.string(description = "Penjelasan tegas berbasis angka & pola nyata mengapa ini menggerus kas"),
+                            "savingTip" to Schema.string(description = "Langkah praktis & realistis untuk menekan kebocoran ini"),
                         ),
                     ),
                 ),
-                "spendingOverview" to Schema.string(description = "Ringkasan evaluasi struktur pos pengeluaran (kebutuhan pokok vs gaya hidup, pola hari kerja vs akhir pekan, perbandingan periode)"),
+                "spendingOverview" to Schema.string(description = "Ringkasan konkret pola transaksi: komposisi kategori, perilaku impulsif (hari burst/akhir pekan/awal vs akhir periode), dan perubahan vs periode sebelumnya sesuai fakta terhitung"),
                 "spendingBreakdown" to Schema.array(
-                    description = "Evaluasi 3-6 pos pengeluaran paling signifikan",
+                    description = "Evaluasi 3-6 pos kategori pengeluaran nyata dari daftar KOMPOSISI PENGELUARAN PER KATEGORI di prompt",
                     items = Schema.obj(
                         properties = mapOf(
-                            "category" to Schema.string(description = "Nama kategori pengeluaran"),
-                            "totalAmountRp" to Schema.integer(description = "Total nominal kategori dalam Rupiah bulat"),
-                            "sharePercent" to Schema.double(description = "Persentase terhadap total pengeluaran"),
-                            "statusTag" to Schema.string(description = "Status singkat: Dominan, Boros, Over Budget, Wajar, atau Efisien"),
-                            "insight" to Schema.string(description = "Evaluasi analitis & saran optimasi untuk pos ini"),
+                            "category" to Schema.string(description = "Nama kategori pengeluaran persis sesuai daftar kategori di prompt"),
+                            "totalAmountRp" to Schema.integer(description = "Total nominal kategori persis sesuai data"),
+                            "sharePercent" to Schema.double(description = "Persentase terhadap total pengeluaran persis sesuai data"),
+                            "statusTag" to Schema.string(description = "Status singkat: Dominan, Boros, Over Budget, Naik Tajam, Wajar, atau Efisien"),
+                            "insight" to Schema.string(description = "Evaluasi konkret pola transaksi kategori ini (frekuensi, rata-rata, tren periode lalu) & saran optimasi"),
                         ),
                     ),
                 ),
                 "anomalies" to Schema.array(
-                    description = "Daftar anomali pola transaksi (transaksi ekstrem/outlier, lonjakan tanggal tertentu, duplikasi indikatif, perubahan tren tajam)",
+                    description = "Daftar anomali & pola perilaku konkret HANYA dari sinyal forensik nyata di prompt (outlier, hari belanja impulsif beruntun/burst, lonjakan akhir pekan, over-budget, atau indikasi duplikasi)",
                     items = Schema.obj(
                         properties = mapOf(
-                            "title" to Schema.string(description = "Judul anomali atau pola tidak biasa"),
+                            "title" to Schema.string(description = "Judul pola atau anomali nyata"),
                             "verificationTag" to Schema.enumeration(
                                 values = listOf("[FAKTA TERHITUNG]", "[INDIKASI / PERLU VERIFIKASI]"),
                                 description = "Label verifikasi wajib",
@@ -208,28 +211,29 @@ class AiFinancialService(private val context: Context) {
                                 values = listOf("LOW", "MEDIUM", "HIGH"),
                                 description = "Tingkat kepentingan perhatian",
                             ),
-                            "reference" to Schema.string(description = "Referensi tanggal, nominal, dan deskripsi transaksi nyata dari data"),
-                            "detail" to Schema.string(description = "Penjelasan pola anomali dan apa yang perlu dicek pengguna"),
+                            "reference" to Schema.string(description = "Referensi tanggal ISO (YYYY-MM-DD), kategori, deskripsi, atau nominal nyata yang ada di data prompt"),
+                            "detail" to Schema.string(description = "Penjelasan konkret mengapa pola ini penting dan apa tindakan verifikasi/perbaikannya"),
                         ),
                     ),
                 ),
                 "financialPosition" to Schema.obj(
-                    description = "Evaluasi sinkronisasi terhadap Anggaran, Target Tabungan, dan Utang/Piutang",
+                    description = "Evaluasi sinkronisasi terhadap Anggaran, Target Tabungan, dan Utang/Piutang berdasarkan data nyata",
                     properties = mapOf(
-                        "budgetReview" to Schema.string(description = "Evaluasi kedisiplinan anggaran (sebutkan kategori aman/peringatan/over-budget, atau saran jika belum membuat anggaran)"),
-                        "savingsReview" to Schema.string(description = "Evaluasi progres target tabungan terhadap selisih kas (atau saran mulai menabung jika belum ada target)"),
-                        "debtReceivableReview" to Schema.string(description = "Evaluasi beban utang aktif & piutang belum tertagih terhadap arus kas (atau apresiasi jika bebas utang)"),
+                        "budgetReview" to Schema.string(description = "Evaluasi kedisiplinan anggaran berbasis angka realisasi nyata (atau saran membuat anggaran jika belum diatur)"),
+                        "savingsReview" to Schema.string(description = "Evaluasi progres target tabungan terhadap rasio tabungan/selisih kas nyata"),
+                        "debtReceivableReview" to Schema.string(description = "Evaluasi beban utang aktif, cicilan pada periode ini, & piutang belum tertagih (atau apresiasi jika bebas utang)"),
                     ),
                 ),
                 "recommendations" to Schema.array(
-                    description = "3-5 rekomendasi profesional berprioritas dengan target nominal penghematan konkret",
+                    description = "3-5 rekomendasi keuangan konkret berdasarkan pola nyata pengguna di atas",
                     items = Schema.obj(
                         properties = mapOf(
                             "priority" to Schema.integer(description = "Nomor prioritas 1 sampai 5"),
-                            "title" to Schema.string(description = "Judul rencana aksi"),
-                            "targetSavingsRp" to Schema.integer(description = "Target nominal hemat atau alokasi dalam Rupiah bulat"),
-                            "actionStep" to Schema.string(description = "Langkah eksekusi konkret yang mudah langsung dijalankan"),
-                            "impact" to Schema.string(description = "Dampak finansial nyata terhadap saldo, tabungan, atau utang"),
+                            "targetSource" to Schema.string(description = "ID klaster kebocoran (mis. LEAK_1) atau nama kategori pengeluaran nyata yang menjadi sumber penghematan"),
+                            "title" to Schema.string(description = "Judul rencana aksi konkret"),
+                            "targetSavingsRp" to Schema.integer(description = "Target nominal hemat realistis dalam Rupiah bulat (tidak boleh melebihi total klaster/kategori sumbernya)"),
+                            "actionStep" to Schema.string(description = "Langkah eksekusi konkret sesuai pola transaksi pengguna (mis. batas frekuensi mingguan atau batas harian)"),
+                            "impact" to Schema.string(description = "Dampak finansial nyata terhadap arus kas, anggaran, tabungan, atau pelunasan utang"),
                         ),
                     ),
                 ),
@@ -638,10 +642,10 @@ class AiFinancialService(private val context: Context) {
             PERTANYAAN LANJUTAN PENGGUNA:
             $question
 
-            INSTRUKSI:
-            - Jawab tegas, analitis berbasis angka nyata dari konteks di atas, namun tetap ramah dan suportif seperti penasihat keuangan pribadi.
-            - Maksimal 220 kata, langsung ke inti jawaban dengan poin praktis bila relevan.
-            - Jangan mengarang transaksi atau angka baru yang tidak ada di konteks.
+            INSTRUKSI WAJIB (NOL HALUSINASI):
+            - Jawab tegas, konkret, dan analitis 100% HANYA dari angka nyata di KONTEKS LAPORAN AUDIT di atas, dengan gaya ramah & suportif seperti penasihat keuangan pribadi.
+            - DILARANG KERAS mengarang transaksi, tanggal, kategori, atau nominal Rupiah baru yang tidak tertulis di konteks. Jika pengguna menanyakan detail yang tidak tertera di konteks, sampaikan secara jujur bahwa data tersebut tidak tercantum pada ringkasan rentang ini.
+            - Maksimal 220 kata, langsung ke inti jawaban dengan langkah praktis berdasarkan pola nyata pengguna.
         """.trimIndent()
 
         val (result, _) = runAuditCascade(
@@ -808,29 +812,52 @@ class AiFinancialService(private val context: Context) {
         appendLine("3. categoryObservations: catatan singkat pos pengeluaran/pemasukan menonjol di batch ini.")
     }
 
-    private fun buildDeepAuditPrompt(
+    internal fun buildDeepAuditPrompt(
         snapshot: AuditRangeSnapshot,
         batchSummaries: List<BatchAuditSummary>,
     ): String = buildString {
-        appendLine("DATA KEUANGAN TERHITUNG APLIKASI — SUMBER KEBENARAN 100%:")
+        val health = snapshot.deterministicHealth
+        appendLine("DATA KEUANGAN TERHITUNG APLIKASI — SUMBER KEBENARAN MUTLAK 100% (DILARANG MENGUBAH ANGKA):")
         appendLine("- Rentang Audit: ${snapshot.range.label} (${snapshot.range.startDateIso} s.d. ${snapshot.range.endDateIso}, ${snapshot.daySpan} hari)")
         appendLine("- Cakupan Transaksi: 100% (${snapshot.totalTransactions}/${snapshot.totalTransactions} transaksi aktif diproses)")
         appendLine("- Total Pemasukan: ${Formatters.formatRupiah(snapshot.totalIncome)} (${snapshot.incomeCount} transaksi)")
         appendLine("- Total Pengeluaran: ${Formatters.formatRupiah(snapshot.totalExpense)} (${snapshot.expenseCount} transaksi)")
         appendLine("- Selisih Arus Kas Bersih: ${Formatters.formatRupiah(snapshot.netCashflow)}")
         appendLine("- Rasio Tabungan (Savings Rate): ${snapshot.savingsRatePercent?.let { Formatters.formatPercent(it) } ?: "Belum dapat dihitung (pemasukan Rp0)"}")
+        health.expenseToIncomePercent?.let {
+            appendLine("- Rasio Pengeluaran terhadap Pemasukan: ${Formatters.formatPercent(it)}")
+        }
+        health.debtServiceRatioPercent?.let {
+            appendLine("- Rasio Pembayaran Cicilan Utang (DSR) pada Rentang Ini: ${Formatters.formatPercent(it)} (${Formatters.formatRupiah(snapshot.debtPaidInRangeRp)})")
+        }
         appendLine("- Rata-rata Pengeluaran/Hari Aktif: ${Formatters.formatRupiah(snapshot.averageDailyExpense)} (${snapshot.activeExpenseDays} hari aktif)")
         appendLine("- Pola Hari Kerja vs Akhir Pekan: Hari Kerja ${Formatters.formatRupiah(snapshot.weekdayExpense)} | Akhir Pekan ${Formatters.formatRupiah(snapshot.weekendExpense)} (${Formatters.formatPercent(snapshot.weekendSharePercent)} dari total pengeluaran)")
+        appendLine("- Porsi Pengeluaran Paruh Awal Rentang vs Paruh Akhir: ${Formatters.formatPercent(snapshot.earlyHalfExpenseSharePercent)} di paruh awal, ${Formatters.formatPercent((100.0 - snapshot.earlyHalfExpenseSharePercent).coerceAtLeast(0.0))} di paruh akhir")
         snapshot.peakExpenseDay?.let {
             appendLine("- Hari Pengeluaran Tertinggi: ${it.dayKey} sebesar ${Formatters.formatRupiah(it.expense)}")
         }
 
+        appendLine("\nPENILAIAN RASIO KESEHATAN DETERMINISTIK (SUDAH DIKUNCI APLIKASI — SALIN PERSIS):")
+        appendLine("- healthScore WAJIB: ${health.healthScore} (predikat healthGrade WAJIB: '${health.healthGrade}')")
+        appendLine("- leakRiskLevel WAJIB: ${health.leakRiskLevel.name} (${health.leakRiskLevel.labelId})")
+        appendLine("- Rincian 4 Pilar Skor: ${health.pillarSummary}")
+        appendLine("- Total Kebocoran Mikro Terverifikasi: ${Formatters.formatRupiah(health.verifiedLeakTotalRp)} (${Formatters.formatPercent(health.verifiedLeakSharePercent)} dari total pengeluaran)")
+        appendLine("- Estimasi Potensi Hemat Realistis: rekomendasi sekitar ${Formatters.formatRupiah(health.recommendedSavingsPotentialRp)} (BATAS MAKSIMUM MUTLAK: ${Formatters.formatRupiah(health.maxRealisticSavingsCapRp)})")
+
         appendLine("\nPERBANDINGAN RENTANG SEBELUMNYA (${snapshot.previousRangeLabel}):")
         if (!snapshot.hasPreviousData) {
-            appendLine("- Belum ada data transaksi pada rentang pembanding sebelumnya. Sampaikan keterbatasan ini secara jujur.")
+            appendLine("- BELUM ADA DATA TRANSAKSI pada rentang pembanding sebelumnya. DILARANG KERAS mengarang angka naik/turun dibanding periode lalu; sampaikan secara jujur bahwa ini adalah periode pencatatan awal.")
         } else {
             appendLine("- Pemasukan Sebelumnya: ${Formatters.formatRupiah(snapshot.previousIncome)} (Perubahan: ${snapshot.incomeDeltaPercent?.let { Formatters.formatPercent(it) } ?: "N/A"})")
             appendLine("- Pengeluaran Sebelumnya: ${Formatters.formatRupiah(snapshot.previousExpense)} (Perubahan: ${snapshot.expenseDeltaPercent?.let { Formatters.formatPercent(it) } ?: "N/A"})")
+            if (snapshot.categoryDeltas.isNotEmpty()) {
+                appendLine("- Perubahan Konkret Per Kategori Pengeluaran vs Periode Sebelumnya:")
+                snapshot.categoryDeltas.forEach { d ->
+                    val sign = if (d.deltaAmount >= 0L) "+" else ""
+                    val pctText = d.deltaPercent?.let { " ($sign${Formatters.formatPercent(it)})" } ?: " (kategori baru di rentang ini)"
+                    appendLine("  * ${d.categoryName}: sekarang ${Formatters.formatRupiah(d.currentAmount)} (${d.currentCount}x) vs sebelumnya ${Formatters.formatRupiah(d.previousAmount)} -> selisih $sign${Formatters.formatRupiah(d.deltaAmount)}$pctText")
+                }
+            }
         }
 
         appendLine("\nKOMPOSISI PEMASUKAN PER KATEGORI (100%):")
@@ -842,22 +869,33 @@ class AiFinancialService(private val context: Context) {
             }
         }
 
-        appendLine("\nKOMPOSISI PENGELUARAN PER KATEGORI (100%):")
+        appendLine("\nKOMPOSISI PENGELUARAN PER KATEGORI (100% — HANYA GUNAKAN NAMA KATEGORI & ANGKA DI BAWAH INI):")
         if (snapshot.expenseBreakdown.isEmpty()) {
             appendLine("- Tidak ada pengeluaran pada rentang ini.")
         } else {
             snapshot.expenseBreakdown.forEach {
-                appendLine("- ${it.categoryName}: ${Formatters.formatRupiah(it.totalAmount)} (${Formatters.formatPercent(it.percentage)}, ${it.transactionCount}x)")
+                val avgPerTx = if (it.transactionCount > 0) it.totalAmount / it.transactionCount else 0L
+                appendLine("- ${it.categoryName}: ${Formatters.formatRupiah(it.totalAmount)} (${Formatters.formatPercent(it.percentage)}, ${it.transactionCount}x transaksi, rata-rata ${Formatters.formatRupiah(avgPerTx)}/tx)")
             }
         }
 
-        appendLine("\nSINYAL FORENSIK LOKAL (DIHITUNG DARI 100% TRANSAKSI):")
-        appendLine("* Klaster Pengeluaran Mikro Berulang (Indikasi Kebocoran):")
+        appendLine("\nSINYAL FORENSIK & PERILAKU IMPULSIF (DIHITUNG PASTI DARI 100% TRANSAKSI):")
+        appendLine("* Klaster Kebocoran Dana Terverifikasi (Non-Overlap, Gunakan leakClusterId Persis):")
         if (snapshot.microLeakClusters.isEmpty()) {
-            appendLine("  - Tidak ada klaster mikro berulang yang menonjol.")
+            appendLine("  - TIDAK ADA klaster kebocoran mikro berulang pada rentang ini (WAJIB isi moneyLeaks = []).")
         } else {
             snapshot.microLeakClusters.forEach {
-                appendLine("  - '${it.patternLabel}' [${it.categoryName}]: ${it.count}x, total ${Formatters.formatRupiah(it.totalAmount)}, rata-rata ${Formatters.formatRupiah(it.averageAmount)}/transaksi")
+                val idTag = it.id.ifBlank { "LEAK" }
+                val feeTag = if (it.isSilentFee) " [Biaya Senyap/Friksi]" else ""
+                appendLine("  - [$idTag]$feeTag '${it.patternLabel}' | Kategori: ${it.categoryName} | Frekuensi: ${it.count}x transaksi | Total Eksak: ${Formatters.formatRupiah(it.totalAmount)} | Rata-rata: ${Formatters.formatRupiah(it.averageAmount)}/tx")
+            }
+        }
+        appendLine("* Sinyal Perilaku Impulsif / Hari Belanja Beruntun (Burst Days):")
+        if (snapshot.impulsiveBurstDays.isEmpty()) {
+            appendLine("  - Tidak ada hari belanja beruntun (burst >=3 transaksi/hari yang melonjak) terdeteksi.")
+        } else {
+            snapshot.impulsiveBurstDays.forEach { b ->
+                appendLine("  - ${b.dateIso}: ${b.transactionCount}x transaksi keluar dalam 1 hari, total ${Formatters.formatRupiah(b.totalAmount)} (${AuditRangeCalculator.formatMultiple(b.ratioToDailyAverage)} rata-rata harian), pos utama: ${b.topCategories}")
             }
         }
         appendLine("* Transaksi Outlier / Nominal Ekstrem:")
@@ -927,13 +965,12 @@ class AiFinancialService(private val context: Context) {
         }
 
         appendLine()
-        appendLine("TUGAS AUDIT MENDALAM:")
+        appendLine("TUGAS AUDIT MENDALAM (WAJIB 100% AKURAT TANPA MENGARANG DATA):")
         appendLine("Susun laporan audit keuangan mendalam dalam JSON sesuai responseSchema.")
-        appendLine("- Bedah kebocoran dana secara tajam dari transaksi nyata (sebutkan deskripsi/pola, frekuensi, total Rupiah, dan cara menutupnya).")
-        appendLine("- Evaluasi pos pengeluaran utama dengan persentase tepat dari data.")
-        appendLine("- Soroti anomali pola transaksi (outlier, lonjakan hari, duplikasi, atau pola akhir pekan) dengan verificationTag yang tepat.")
-        appendLine("- Hubungkan kondisi kas dengan Anggaran, Target Tabungan, dan Utang/Piutang.")
-        appendLine("- Berikan 3-5 rekomendasi prioritas dengan targetSavingsRp yang realistis dan encouragingClosing yang ramah, suportif, dan memotivasi.")
+        appendLine("1. Rasio Kesehatan: Jelaskan di executiveSummary mengapa skor pengguna ${health.healthScore}/100 (${health.healthGrade}) berdasarkan 4 pilar terhitung di atas.")
+        appendLine("2. Audit Kebocoran Dana: Bedah HANYA klaster [LEAK_1..LEAK_N] di atas (isi leakClusterId persis). Jangan pernah menulis angka total/frekuensi yang berbeda dari klaster tersebut.")
+        appendLine("3. Perilaku Impulsif & Pola Konkret: Evaluasi hari belanja beruntun (burst days), pola akhir pekan (${Formatters.formatPercent(snapshot.weekendSharePercent)}), porsi paruh awal periode (${Formatters.formatPercent(snapshot.earlyHalfExpenseSharePercent)}), outlier, duplikasi, dan perubahan kategori vs periode sebelumnya.")
+        appendLine("4. Rekomendasi Berdasarkan Pola Pengguna: Berikan 3-5 langkah konkret yang langsung merujuk kategori atau klaster kebocoran nyata pengguna (isi targetSource dengan LEAK_X atau nama kategori asli) beserta targetSavingsRp yang realistis dan tidak melebihi nominal sumbernya.")
     }
 
     private fun formatCompactTxLine(number: Int, tx: TransactionEntity): String {
@@ -980,133 +1017,12 @@ class AiFinancialService(private val context: Context) {
         snapshot: AuditRangeSnapshot,
         batchCount: Int,
         modelsTriedSummary: String,
-    ): StructuredAuditReport {
-        val root = JSONObject(extractJsonObject(rawJson))
-
-        val leaks = mutableListOf<AuditLeakItem>()
-        val leaksArr = root.optJSONArray("moneyLeaks")
-        if (leaksArr != null) {
-            for (i in 0 until leaksArr.length()) {
-                val obj = leaksArr.optJSONObject(i) ?: continue
-                leaks.add(
-                    AuditLeakItem(
-                        title = obj.optString("title", "Kebocoran Dana").ifBlank { "Kebocoran Dana" },
-                        category = obj.optString("category", "Lainnya").ifBlank { "Lainnya" },
-                        frequencyLabel = obj.optString("frequencyLabel", "-").ifBlank { "-" },
-                        totalAmountRp = obj.optLong("totalAmountRp", 0L).coerceAtLeast(0L),
-                        analysis = obj.optString("analysis", ""),
-                        savingTip = obj.optString("savingTip", ""),
-                    ),
-                )
-            }
-        }
-
-        val spending = mutableListOf<AuditExpenseCategoryReview>()
-        val spendingArr = root.optJSONArray("spendingBreakdown")
-        if (spendingArr != null) {
-            for (i in 0 until spendingArr.length()) {
-                val obj = spendingArr.optJSONObject(i) ?: continue
-                spending.add(
-                    AuditExpenseCategoryReview(
-                        category = obj.optString("category", "Lainnya").ifBlank { "Lainnya" },
-                        totalAmountRp = obj.optLong("totalAmountRp", 0L).coerceAtLeast(0L),
-                        sharePercent = obj.optDouble("sharePercent", 0.0).coerceIn(0.0, 100.0),
-                        statusTag = obj.optString("statusTag", "Terpantau").ifBlank { "Terpantau" },
-                        insight = obj.optString("insight", ""),
-                    ),
-                )
-            }
-        }
-
-        val anomalies = mutableListOf<AuditAnomalyItem>()
-        val anomaliesArr = root.optJSONArray("anomalies")
-        if (anomaliesArr != null) {
-            for (i in 0 until anomaliesArr.length()) {
-                val obj = anomaliesArr.optJSONObject(i) ?: continue
-                anomalies.add(
-                    AuditAnomalyItem(
-                        title = obj.optString("title", "Pola Perlu Dicek").ifBlank { "Pola Perlu Dicek" },
-                        verificationTag = obj.optString("verificationTag", "[INDIKASI / PERLU VERIFIKASI]")
-                            .ifBlank { "[INDIKASI / PERLU VERIFIKASI]" },
-                        severity = obj.optString("severity", "MEDIUM").uppercase(),
-                        reference = obj.optString("reference", "-").ifBlank { "-" },
-                        detail = obj.optString("detail", ""),
-                    ),
-                )
-            }
-        }
-
-        val posObj = root.optJSONObject("financialPosition") ?: JSONObject()
-        val position = AuditFinancialPosition(
-            budgetReview = posObj.optString("budgetReview", "Belum ada anggaran yang diatur pada rentang ini."),
-            savingsReview = posObj.optString("savingsReview", "Belum ada target tabungan yang tercatat."),
-            debtReceivableReview = posObj.optString("debtReceivableReview", "Tidak ada catatan utang atau piutang aktif."),
-        )
-
-        val recommendations = mutableListOf<AuditRecommendationItem>()
-        val recsArr = root.optJSONArray("recommendations")
-        if (recsArr != null) {
-            for (i in 0 until recsArr.length()) {
-                val obj = recsArr.optJSONObject(i) ?: continue
-                recommendations.add(
-                    AuditRecommendationItem(
-                        priority = obj.optInt("priority", i + 1).coerceAtLeast(1),
-                        title = obj.optString("title", "Langkah Prioritas ${i + 1}").ifBlank { "Langkah Prioritas ${i + 1}" },
-                        targetSavingsRp = obj.optLong("targetSavingsRp", 0L).coerceAtLeast(0L),
-                        actionStep = obj.optString("actionStep", ""),
-                        impact = obj.optString("impact", ""),
-                    ),
-                )
-            }
-        }
-
-        val healthScore = root.optInt("healthScore", 65).coerceIn(0, 100)
-        val defaultGrade = when {
-            healthScore >= 85 -> "Sangat Sehat"
-            healthScore >= 70 -> "Sehat"
-            healthScore >= 55 -> "Stabil"
-            healthScore >= 40 -> "Perlu Perhatian"
-            else -> "Kritis"
-        }
-
-        val executiveSummary = root.optString("executiveSummary", "").trim()
-        if (executiveSummary.isBlank() && spending.isEmpty() && recommendations.isEmpty()) {
-            throw IllegalStateException("Respons laporan audit tidak lengkap atau kosong.")
-        }
-
-        return StructuredAuditReport(
-            schemaVersion = StructuredAuditReport.CURRENT_SCHEMA_VERSION,
-            rangePreset = snapshot.range.preset.name,
-            rangeLabel = snapshot.range.label,
-            rangeKey = snapshot.range.rangeKey,
-            startDateIso = snapshot.range.startDateIso,
-            endDateIso = snapshot.range.endDateIso,
-            // Pinned strictly from verified local 100% dataset
-            analyzedTransactionCount = snapshot.totalTransactions,
-            totalTransactionCount = snapshot.totalTransactions,
-            batchCount = batchCount,
-            totalIncomeRp = snapshot.totalIncome,
-            totalExpenseRp = snapshot.totalExpense,
-            netCashflowRp = snapshot.netCashflow,
-            savingsRatePercent = snapshot.savingsRatePercent,
-            healthScore = healthScore,
-            healthGrade = root.optString("healthGrade", defaultGrade).ifBlank { defaultGrade },
-            leakRiskLevel = LeakRiskLevel.fromRaw(root.optString("leakRiskLevel", "MEDIUM")),
-            estimatedSavingsPotentialRp = root.optLong("estimatedSavingsPotentialRp", 0L).coerceAtLeast(0L),
-            executiveSummary = executiveSummary,
-            moneyLeaks = leaks,
-            spendingOverview = root.optString("spendingOverview", ""),
-            spendingBreakdown = spending,
-            anomalies = anomalies,
-            financialPosition = position,
-            recommendations = recommendations.sortedBy { it.priority },
-            encouragingClosing = root.optString(
-                "encouragingClosing",
-                "Langkah kecil yang konsisten jauh lebih kuat daripada perubahan drastis yang singkat. Anda sudah berada di jalur yang tepat dengan rutin mencatat keuangan!",
-            ),
-            modelsTriedSummary = modelsTriedSummary,
-        )
-    }
+    ): StructuredAuditReport = verifyAndBuildStructuredAuditReport(
+        rawJson = rawJson,
+        snapshot = snapshot,
+        batchCount = batchCount,
+        modelsTriedSummary = modelsTriedSummary,
+    )
 
     internal fun parseSmartInputJson(
         jsonString: String,
@@ -1336,6 +1252,318 @@ class AiFinancialService(private val context: Context) {
             } else {
                 stripped
             }
+        }
+
+        private val ISO_DATE_REGEX = Regex("\\b\\d{4}-\\d{2}-\\d{2}\\b")
+
+        /**
+         * Strict Anti-Hallucination Verifier ("Kotlin Hitung, AI Menjelaskan"):
+         * - Locks healthScore, healthGrade, and leakRiskLevel 100% to Kotlin's deterministic assessment.
+         * - Locks spendingBreakdown categories, Rupiah totals, and share percentages 100% to snapshot.expenseBreakdown
+         *   (drops any invented category; guarantees top real categories are always shown with exact figures).
+         * - Locks moneyLeaks strictly to verified snapshot.microLeakClusters (exact count, category, and totalAmountRp;
+         *   drops unverified/invented leak entries).
+         * - Drops any anomaly referencing an ISO date (YYYY-MM-DD) that does NOT exist in snapshot transactions/budgets/debts.
+         * - Caps every recommendation's targetSavingsRp to the verified source cluster/category total, and locks
+         *   estimatedSavingsPotentialRp within Kotlin's realistic ceiling.
+         */
+        internal fun verifyAndBuildStructuredAuditReport(
+            rawJson: String,
+            snapshot: AuditRangeSnapshot,
+            batchCount: Int,
+            modelsTriedSummary: String,
+        ): StructuredAuditReport {
+            val root = JSONObject(extractJsonObject(rawJson))
+            val health = snapshot.deterministicHealth
+
+            // 1. Verify & lock Money Leaks strictly against snapshot.microLeakClusters
+            val clusterById = snapshot.microLeakClusters.associateBy { it.id.uppercase() }
+            val usedClusterIds = hashSetOf<String>()
+            val verifiedLeaks = mutableListOf<AuditLeakItem>()
+            val leaksArr = root.optJSONArray("moneyLeaks")
+            if (leaksArr != null && snapshot.microLeakClusters.isNotEmpty()) {
+                for (i in 0 until leaksArr.length()) {
+                    val obj = leaksArr.optJSONObject(i) ?: continue
+                    val rawId = obj.optString("leakClusterId", "").trim().uppercase()
+                    val rawTitle = obj.optString("title", "").trim()
+                    val rawCat = obj.optString("category", "").trim()
+
+                    val matchedCluster = clusterById[rawId]?.takeIf { it.id.uppercase() !in usedClusterIds }
+                        ?: snapshot.microLeakClusters.firstOrNull { c ->
+                            c.id.uppercase() !in usedClusterIds && (
+                                (rawTitle.isNotBlank() && (
+                                    c.patternLabel.equals(rawTitle, ignoreCase = true) ||
+                                        rawTitle.contains(c.patternLabel, ignoreCase = true) ||
+                                        c.patternLabel.contains(rawTitle, ignoreCase = true)
+                                    )) ||
+                                    (rawCat.isNotBlank() && c.categoryName.equals(rawCat, ignoreCase = true))
+                                )
+                        }
+
+                    if (matchedCluster != null) {
+                        usedClusterIds.add(matchedCluster.id.uppercase())
+                        val cleanTitle = rawTitle.ifBlank { matchedCluster.patternLabel }
+                        verifiedLeaks.add(
+                            AuditLeakItem(
+                                title = cleanTitle,
+                                category = matchedCluster.categoryName,
+                                frequencyLabel = "${matchedCluster.count}x transaksi (rata-rata ${Formatters.formatRupiah(matchedCluster.averageAmount)})",
+                                totalAmountRp = matchedCluster.totalAmount,
+                                analysis = obj.optString("analysis", "").trim().ifBlank {
+                                    "Tercatat ${matchedCluster.count}x transaksi pola '${matchedCluster.patternLabel}' dengan akumulasi pasti ${Formatters.formatRupiah(matchedCluster.totalAmount)}."
+                                },
+                                savingTip = obj.optString("savingTip", "").trim().ifBlank {
+                                    "Batasi frekuensi pengeluaran pola ini maksimal separuhnya untuk mengamankan arus kas."
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+            // If real micro-leaks exist in Kotlin data but AI omitted them, surface the top verified ones factually
+            if (verifiedLeaks.isEmpty() && snapshot.microLeakClusters.isNotEmpty()) {
+                snapshot.microLeakClusters.take(3).forEach { c ->
+                    verifiedLeaks.add(
+                        AuditLeakItem(
+                            title = c.patternLabel,
+                            category = c.categoryName,
+                            frequencyLabel = "${c.count}x transaksi (rata-rata ${Formatters.formatRupiah(c.averageAmount)})",
+                            totalAmountRp = c.totalAmount,
+                            analysis = "Terdeteksi ${c.count}x pengeluaran berulang pada kategori ${c.categoryName} senilai total ${Formatters.formatRupiah(c.totalAmount)}.",
+                            savingTip = "Tetapkan batas mingguan khusus untuk pos ${c.categoryName} agar transaksi kecil tidak menumpuk.",
+                        ),
+                    )
+                }
+            }
+
+            // 2. Verify & lock Spending Breakdown strictly against snapshot.expenseBreakdown
+            val aiSpendingByCat = linkedMapOf<String, JSONObject>()
+            val spendingArr = root.optJSONArray("spendingBreakdown")
+            if (spendingArr != null) {
+                for (i in 0 until spendingArr.length()) {
+                    val obj = spendingArr.optJSONObject(i) ?: continue
+                    val catKey = obj.optString("category", "").trim().lowercase()
+                    if (catKey.isNotBlank() && catKey !in aiSpendingByCat) {
+                        aiSpendingByCat[catKey] = obj
+                    }
+                }
+            }
+            val overBudgetCats = snapshot.budgets
+                .filter { it.alertLevel == com.example.domain.BudgetAlertLevel.EXCEEDED_100 }
+                .map { it.budget.categoryNameSnapshot.lowercase() }
+                .toSet()
+            val deltaByCat = snapshot.categoryDeltas.associateBy { it.categoryName.lowercase() }
+
+            val verifiedSpending = snapshot.expenseBreakdown.take(6).map { realCat ->
+                val catLower = realCat.categoryName.lowercase()
+                val aiObj = aiSpendingByCat[catLower]
+                    ?: aiSpendingByCat.entries.firstOrNull { (k, _) ->
+                        catLower.contains(k) || k.contains(catLower)
+                    }?.value
+                val catDelta = deltaByCat[catLower]
+                val deterministicDefaultTag = when {
+                    catLower in overBudgetCats -> "Over Budget"
+                    catDelta?.deltaPercent != null && catDelta.deltaPercent >= 25.0 -> "Naik Tajam"
+                    realCat.percentage >= 35.0 -> "Dominan"
+                    else -> "Terpantau"
+                }
+                val rawTag = aiObj?.optString("statusTag", "")?.trim().orEmpty()
+                val safeTag = when {
+                    catLower in overBudgetCats -> "Over Budget"
+                    rawTag.equals("Over Budget", ignoreCase = true) && catLower !in overBudgetCats -> deterministicDefaultTag
+                    rawTag.isNotBlank() -> rawTag
+                    else -> deterministicDefaultTag
+                }
+                val avgTx = if (realCat.transactionCount > 0) realCat.totalAmount / realCat.transactionCount else 0L
+                val aiInsight = aiObj?.optString("insight", "")?.trim().orEmpty()
+                AuditExpenseCategoryReview(
+                    category = realCat.categoryName,
+                    totalAmountRp = realCat.totalAmount,
+                    sharePercent = realCat.percentage,
+                    statusTag = safeTag,
+                    insight = aiInsight.ifBlank {
+                        "Tercatat ${realCat.transactionCount}x transaksi (rata-rata ${Formatters.formatRupiah(avgTx)}/transaksi) atau ${Formatters.formatPercent(realCat.percentage)} dari total pengeluaran."
+                    },
+                )
+            }
+
+            // 3. Verify Anomalies: reject any item citing an invented ISO date outside real records
+            val validDates = buildSet {
+                snapshot.transactions.forEach { add(Formatters.formatIsoDate(it.dateMillis)) }
+                snapshot.debts.mapNotNull { it.dueDateMillis }.forEach { add(Formatters.formatIsoDate(it)) }
+                snapshot.savingsGoals.mapNotNull { it.targetDateMillis }.forEach { add(Formatters.formatIsoDate(it)) }
+                add(snapshot.range.startDateIso)
+                add(snapshot.range.endDateIso)
+            }
+            val hasAnyRealForensicSignal = snapshot.outlierExpenses.isNotEmpty() ||
+                snapshot.duplicateHints.isNotEmpty() ||
+                snapshot.impulsiveBurstDays.isNotEmpty() ||
+                snapshot.weekendSharePercent >= 40.0 ||
+                snapshot.budgets.any { it.alertLevel != com.example.domain.BudgetAlertLevel.NORMAL } ||
+                snapshot.categoryDeltas.any { (it.deltaPercent ?: 0.0) >= 25.0 }
+
+            val verifiedAnomalies = mutableListOf<AuditAnomalyItem>()
+            val anomaliesArr = root.optJSONArray("anomalies")
+            if (anomaliesArr != null && (hasAnyRealForensicSignal || snapshot.totalTransactions > 0)) {
+                for (i in 0 until anomaliesArr.length()) {
+                    val obj = anomaliesArr.optJSONObject(i) ?: continue
+                    val ref = obj.optString("reference", "-").trim().ifBlank { "-" }
+                    val detail = obj.optString("detail", "").trim()
+                    val title = obj.optString("title", "Pola Perlu Dicek").trim().ifBlank { "Pola Perlu Dicek" }
+
+                    // Check every YYYY-MM-DD date mentioned in title/reference/detail: must exist in validDates
+                    val citedDates = (
+                        ISO_DATE_REGEX.findAll(ref).map { it.value } +
+                            ISO_DATE_REGEX.findAll(title).map { it.value } +
+                            ISO_DATE_REGEX.findAll(detail).map { it.value }
+                        ).toSet()
+                    if (citedDates.any { it !in validDates }) {
+                        continue // Drop hallucinated date anomaly!
+                    }
+                    // If no duplicate hints exist locally, prevent AI from claiming duplicate transactions
+                    val combinedLower = "$title $detail".lowercase()
+                    if (snapshot.duplicateHints.isEmpty() && ("duplikat" in combinedLower || "duplikasi" in combinedLower || "ganda" in combinedLower)) {
+                        continue
+                    }
+
+                    val rawTag = obj.optString("verificationTag", "").trim()
+                    val safeVerificationTag = if ("duplikat" in combinedLower || "duplikasi" in combinedLower) {
+                        "[INDIKASI / PERLU VERIFIKASI]"
+                    } else if (rawTag == "[FAKTA TERHITUNG]" || rawTag == "[INDIKASI / PERLU VERIFIKASI]") {
+                        rawTag
+                    } else {
+                        "[INDIKASI / PERLU VERIFIKASI]"
+                    }
+                    val sev = obj.optString("severity", "MEDIUM").trim().uppercase()
+                    val safeSeverity = if (sev in setOf("LOW", "MEDIUM", "HIGH")) sev else "MEDIUM"
+
+                    verifiedAnomalies.add(
+                        AuditAnomalyItem(
+                            title = title,
+                            verificationTag = safeVerificationTag,
+                            severity = safeSeverity,
+                            reference = ref,
+                            detail = detail,
+                        ),
+                    )
+                }
+            }
+
+            // 4. Financial Position: anchor empty states truthfully so AI never invents nonexistent budgets/goals/debts
+            val posObj = root.optJSONObject("financialPosition") ?: JSONObject()
+            val position = AuditFinancialPosition(
+                budgetReview = if (snapshot.budgets.isEmpty()) {
+                    "Belum ada anggaran kategori/bulanan yang diatur pada rentang ini. Pertimbangkan membuat batas anggaran pada 2–3 kategori pengeluaran terbesar Anda."
+                } else {
+                    posObj.optString("budgetReview", "").trim()
+                        .ifBlank { "Terdapat ${snapshot.budgets.size} anggaran aktif pada rentang ini." }
+                },
+                savingsReview = if (snapshot.savingsGoals.isEmpty()) {
+                    val srText = snapshot.savingsRatePercent?.let { "Rasio tabungan arus kas saat ini ${Formatters.formatPercent(it)}. " } ?: ""
+                    "${srText}Belum ada target tabungan spesifik yang dicatat di menu Tabungan."
+                } else {
+                    posObj.optString("savingsReview", "").trim()
+                        .ifBlank { "Terdapat ${snapshot.savingsGoals.size} target tabungan tercatat." }
+                },
+                debtReceivableReview = if (snapshot.debts.isEmpty()) {
+                    "Tidak ada catatan utang maupun piutang pada pembukuan saat ini."
+                } else {
+                    posObj.optString("debtReceivableReview", "").trim()
+                        .ifBlank { "Terdapat ${snapshot.debts.size} catatan utang/piutang pada pembukuan." }
+                },
+            )
+
+            // 5. Recommendations: cap every targetSavingsRp strictly to real source category/leak amounts
+            val expenseCapByCat = snapshot.expenseBreakdown.associate {
+                it.categoryName.lowercase() to ((it.totalAmount * 60L) / 100L).coerceAtLeast(0L)
+            }
+            val singleRecFallbackCap = health.maxRealisticSavingsCapRp
+                .coerceAtMost((snapshot.totalExpense * 30L) / 100L)
+
+            val recommendations = mutableListOf<AuditRecommendationItem>()
+            val recsArr = root.optJSONArray("recommendations")
+            if (recsArr != null) {
+                for (i in 0 until recsArr.length()) {
+                    val obj = recsArr.optJSONObject(i) ?: continue
+                    val sourceRaw = obj.optString("targetSource", "").trim()
+                    val title = obj.optString("title", "Langkah Prioritas ${i + 1}").trim()
+                        .ifBlank { "Langkah Prioritas ${i + 1}" }
+                    val rawTarget = obj.optLong("targetSavingsRp", 0L).coerceAtLeast(0L)
+
+                    val matchedClusterCap = clusterById[sourceRaw.uppercase()]?.totalAmount
+                    val matchedCatCap = expenseCapByCat[sourceRaw.lowercase()]
+                        ?: expenseCapByCat.entries.firstOrNull { (cat, _) ->
+                            (sourceRaw.isNotBlank() && (cat.contains(sourceRaw.lowercase()) || sourceRaw.lowercase().contains(cat))) ||
+                                title.lowercase().contains(cat)
+                        }?.value
+
+                    val itemCap = when {
+                        snapshot.totalExpense <= 0L -> 0L
+                        matchedClusterCap != null -> matchedClusterCap
+                        matchedCatCap != null -> matchedCatCap
+                        else -> singleRecFallbackCap
+                    }
+                    val safeTargetRp = rawTarget.coerceIn(0L, itemCap)
+
+                    recommendations.add(
+                        AuditRecommendationItem(
+                            priority = (i + 1),
+                            title = title,
+                            targetSavingsRp = safeTargetRp,
+                            actionStep = obj.optString("actionStep", "").trim(),
+                            impact = obj.optString("impact", "").trim(),
+                        ),
+                    )
+                }
+            }
+
+            val sumRecSavings = recommendations.sumOf { it.targetSavingsRp }
+            val rawEstimatedSavings = root.optLong("estimatedSavingsPotentialRp", health.recommendedSavingsPotentialRp)
+                .coerceAtLeast(0L)
+            val verifiedEstimatedSavings = when {
+                snapshot.totalExpense <= 0L -> 0L
+                sumRecSavings > 0L -> minOf(sumRecSavings, health.maxRealisticSavingsCapRp)
+                rawEstimatedSavings > 0L -> minOf(rawEstimatedSavings, health.maxRealisticSavingsCapRp)
+                else -> health.recommendedSavingsPotentialRp.coerceAtMost(health.maxRealisticSavingsCapRp)
+            }
+
+            val executiveSummary = root.optString("executiveSummary", "").trim()
+            if (executiveSummary.isBlank() && verifiedSpending.isEmpty() && recommendations.isEmpty()) {
+                throw IllegalStateException("Respons laporan audit tidak lengkap atau kosong.")
+            }
+
+            return StructuredAuditReport(
+                schemaVersion = StructuredAuditReport.CURRENT_SCHEMA_VERSION,
+                rangePreset = snapshot.range.preset.name,
+                rangeLabel = snapshot.range.label,
+                rangeKey = snapshot.range.rangeKey,
+                startDateIso = snapshot.range.startDateIso,
+                endDateIso = snapshot.range.endDateIso,
+                // 100% locked to verified local Kotlin calculations — impossible for AI to hallucinate
+                analyzedTransactionCount = snapshot.totalTransactions,
+                totalTransactionCount = snapshot.totalTransactions,
+                batchCount = batchCount,
+                totalIncomeRp = snapshot.totalIncome,
+                totalExpenseRp = snapshot.totalExpense,
+                netCashflowRp = snapshot.netCashflow,
+                savingsRatePercent = snapshot.savingsRatePercent,
+                healthScore = health.healthScore,
+                healthGrade = health.healthGrade,
+                leakRiskLevel = health.leakRiskLevel,
+                estimatedSavingsPotentialRp = verifiedEstimatedSavings,
+                executiveSummary = executiveSummary,
+                moneyLeaks = verifiedLeaks,
+                spendingOverview = root.optString("spendingOverview", "").trim(),
+                spendingBreakdown = verifiedSpending,
+                anomalies = verifiedAnomalies,
+                financialPosition = position,
+                recommendations = recommendations.take(5),
+                encouragingClosing = root.optString(
+                    "encouragingClosing",
+                    "Langkah kecil yang konsisten jauh lebih kuat daripada perubahan drastis yang singkat. Anda sudah berada di jalur yang tepat dengan rutin mencatat keuangan!",
+                ).trim(),
+                modelsTriedSummary = modelsTriedSummary,
+            )
         }
 
         fun buildLocalDuplicateHints(transactions: List<TransactionEntity>): List<String> {

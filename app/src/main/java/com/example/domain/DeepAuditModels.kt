@@ -23,11 +23,13 @@ data class AuditDateRange(
 )
 
 data class MicroLeakCluster(
+    val id: String = "",
     val patternLabel: String,
     val categoryName: String,
     val count: Int,
     val totalAmount: Long,
     val averageAmount: Long,
+    val isSilentFee: Boolean = false,
 )
 
 data class OutlierTransactionSignal(
@@ -36,6 +38,36 @@ data class OutlierTransactionSignal(
     val description: String,
     val amount: Long,
     val ratioToAverage: Double,
+)
+
+data class ImpulsiveBurstDaySignal(
+    val dateIso: String,
+    val transactionCount: Int,
+    val totalAmount: Long,
+    val topCategories: String,
+    val ratioToDailyAverage: Double,
+)
+
+data class CategoryPeriodDelta(
+    val categoryName: String,
+    val currentAmount: Long,
+    val currentCount: Int,
+    val previousAmount: Long,
+    val deltaAmount: Long,
+    val deltaPercent: Double?,
+)
+
+data class DeterministicHealthAssessment(
+    val healthScore: Int = 70,
+    val healthGrade: String = "Sehat",
+    val leakRiskLevel: LeakRiskLevel = LeakRiskLevel.LOW,
+    val verifiedLeakTotalRp: Long = 0L,
+    val verifiedLeakSharePercent: Double = 0.0,
+    val expenseToIncomePercent: Double? = null,
+    val debtServiceRatioPercent: Double? = null,
+    val maxRealisticSavingsCapRp: Long = 0L,
+    val recommendedSavingsPotentialRp: Long = 0L,
+    val pillarSummary: String = "",
 )
 
 data class AuditRangeSnapshot(
@@ -70,6 +102,11 @@ data class AuditRangeSnapshot(
     val debts: List<DebtReceivableEntity>,
     val debtPaidById: Map<String, Long>,
     val dataFingerprint: String,
+    val categoryDeltas: List<CategoryPeriodDelta> = emptyList(),
+    val impulsiveBurstDays: List<ImpulsiveBurstDaySignal> = emptyList(),
+    val earlyHalfExpenseSharePercent: Double = 0.0,
+    val debtPaidInRangeRp: Long = 0L,
+    val deterministicHealth: DeterministicHealthAssessment = DeterministicHealthAssessment(),
 ) {
     val totalTransactions: Int get() = transactions.size
     val activeDebtsCount: Int get() = debts.count { !it.isSettled }

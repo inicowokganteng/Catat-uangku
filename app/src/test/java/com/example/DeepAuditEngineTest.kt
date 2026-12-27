@@ -376,4 +376,305 @@ class DeepAuditEngineTest {
         assertTrue(failed)
         assertEquals(0, refreshCalls)
     }
+
+    @Test
+    fun deterministicSnapshotComputesNonOverlappingLeaksImpulsiveBurstsAndCategoryDeltas() {
+        val prevDay = Formatters.dayStartMillis(2026, 11, 10)
+        val burstDay = Formatters.dayStartMillis(2026, 12, 5)
+        val otherDay = Formatters.dayStartMillis(2026, 12, 12)
+        val range = AuditRangeCalculator.customRange(
+            Formatters.dayStartMillis(2026, 12, 1),
+            Formatters.dayStartMillis(2026, 12, 31),
+        )
+
+        val txs = listOf(
+            // Previous period baseline (Nov 2026)
+            TransactionEntity(
+                id = "prev_food",
+                type = TransactionType.EXPENSE.name,
+                amount = 400_000L,
+                categoryId = "c_food",
+                categoryNameSnapshot = "Makanan",
+                dateMillis = prevDay,
+                periodKey = "2026-11",
+                description = "Makan Siang",
+            ),
+            // Current period income
+            TransactionEntity(
+                id = "inc_dec",
+                type = TransactionType.INCOME.name,
+                amount = 8_000_000L,
+                categoryId = "c_inc",
+                categoryNameSnapshot = "Gaji",
+                dateMillis = Formatters.dayStartMillis(2026, 12, 1),
+                periodKey = "2026-12",
+                description = "Gaji Desember",
+            ),
+            // 4 expenses on the same day -> impulsive burst day + micro leaks + silent fees
+            TransactionEntity(
+                id = "e1",
+                type = TransactionType.EXPENSE.name,
+                amount = 30_000L,
+                categoryId = "c_food",
+                categoryNameSnapshot = "Makanan",
+                dateMillis = burstDay,
+                periodKey = "2026-12",
+                description = "Kopi Kenangan",
+            ),
+            TransactionEntity(
+                id = "e2",
+                type = TransactionType.EXPENSE.name,
+                amount = 35_000L,
+                categoryId = "c_food",
+                categoryNameSnapshot = "Makanan",
+                dateMillis = burstDay,
+                periodKey = "2026-12",
+                description = "Kopi Kenangan Sore",
+            ),
+            TransactionEntity(
+                id = "e3",
+                type = TransactionType.EXPENSE.name,
+                amount = 12_000L,
+                categoryId = "c_other",
+                categoryNameSnapshot = "Lainnya",
+                dateMillis = burstDay,
+                periodKey = "2026-12",
+                description = "Biaya Admin Transfer",
+            ),
+            TransactionEntity(
+                id = "e4",
+                type = TransactionType.EXPENSE.name,
+                amount = 15_000L,
+                categoryId = "c_other",
+                categoryNameSnapshot = "Lainnya",
+                dateMillis = burstDay,
+                periodKey = "2026-12",
+                description = "Ongkir Kurir",
+            ),
+            TransactionEntity(
+                id = "e5",
+                type = TransactionType.EXPENSE.name,
+                amount = 750_000L,
+                categoryId = "c_food",
+                categoryNameSnapshot = "Makanan",
+                dateMillis = otherDay,
+                periodKey = "2026-12",
+                description = "Belanja Dapur Bulanan",
+            ),
+        )
+
+        val snapshot = AuditRangeCalculator.buildSnapshot(
+            range = range,
+            allActiveTransactions = txs,
+            allBudgets = emptyList(),
+            savingsGoals = emptyList(),
+            debts = emptyList(),
+            debtInstallments = emptyList(),
+        )
+
+        // Impulsive burst day detected on 2026-12-05 with exact 4 transactions
+        assertEquals(1, snapshot.impulsiveBurstDays.size)
+        assertEquals("2026-12-05", snapshot.impulsiveBurstDays.first().dateIso)
+        assertEquals(4, snapshot.impulsiveBurstDays.first().transactionCount)
+        assertEquals(92_000L, snapshot.impulsiveBurstDays.first().totalAmount)
+
+        // Non-overlapping leak clusters: e1+e2 (65_000) and silent fee e3+e4 (27_000) = 92_000 exact, no double counting
+        val totalClusterSum = snapshot.microLeakClusters.sumOf { it.totalAmount }
+        assertEquals(92_000L, totalClusterSum)
+        assertTrue(snapshot.microLeakClusters.all { it.id.startsWith("LEAK_") })
+        assertTrue(snapshot.microLeakClusters.any { it.isSilentFee && it.totalAmount == 27_000L })
+
+        // Category delta for Makanan: current 815_000 vs previous 400_000 => +415_000
+        val foodDelta = snapshot.categoryDeltas.firstOrNull { it.categoryName == "Makanan" }
+        assertNotNull(foodDelta)
+        assertEquals(815_000L, foodDelta!!.currentAmount)
+        assertEquals(400_000L, foodDelta.previousAmount)
+        assertEquals(415_000L, foodDelta.deltaAmount)
+    }
+
+    @Test
+    fun strictVerifierRejectsHallucinatedNumbersCategoriesLeaksDatesAndCapsSavings() {
+        val day1 = Formatters.dayStartMillis(2026, 12, 3)
+        val day2 = Formatters.dayStartMillis(2026, 12, 8)
+        val range = AuditRangeCalculator.customRange(
+            Formatters.dayStartMillis(2026, 12, 1),
+            Formatters.dayStartMillis(2026, 12, 31),
+        )
+        val txs = listOf(
+            TransactionEntity(
+                id = "inc1",
+                type = TransactionType.INCOME.name,
+                amount = 10_000_000L,
+                categoryId = "c_inc",
+                categoryNameSnapshot = "Gaji",
+                dateMillis = day1,
+                periodKey = "2026-12",
+                description = "Gaji Utama",
+            ),
+            TransactionEntity(
+                id = "exp1",
+                type = TransactionType.EXPENSE.name,
+                amount = 40_000L,
+                categoryId = "c_coffee",
+                categoryNameSnapshot = "Kopi & Jajan",
+                dateMillis = day1,
+                periodKey = "2026-12",
+                description = "Es Kopi",
+            ),
+            TransactionEntity(
+                id = "exp2",
+                type = TransactionType.EXPENSE.name,
+                amount = 50_000L,
+                categoryId = "c_coffee",
+                categoryNameSnapshot = "Kopi & Jajan",
+                dateMillis = day2,
+                periodKey = "2026-12",
+                description = "Es Kopi Lagi",
+            ),
+            TransactionEntity(
+                id = "exp3",
+                type = TransactionType.EXPENSE.name,
+                amount = 1_910_000L,
+                categoryId = "c_rent",
+                categoryNameSnapshot = "Tempat Tinggal",
+                dateMillis = day2,
+                periodKey = "2026-12",
+                description = "Sewa Kos",
+            ),
+        )
+
+        val snapshot = AuditRangeCalculator.buildSnapshot(
+            range = range,
+            allActiveTransactions = txs,
+            allBudgets = emptyList(),
+            savingsGoals = emptyList(),
+            debts = emptyList(),
+            debtInstallments = emptyList(),
+        )
+
+        // Simulate an adversarial/hallucinating LLM JSON output with fake scores, fake categories,
+        // exaggerated leak totals, nonexistent ISO dates, fake duplicates, and impossible savings targets
+        val adversarialJson = """
+            {
+              "healthScore": 12,
+              "healthGrade": "Bangkrut Total",
+              "leakRiskLevel": "HIGH",
+              "estimatedSavingsPotentialRp": 99000000,
+              "executiveSummary": "Evaluasi arus kas dan pola pengeluaran bulan Desember.",
+              "moneyLeaks": [
+                {
+                  "leakClusterId": "LEAK_1",
+                  "title": "Jajan Kopi Berulang",
+                  "category": "Kategori Karangan AI",
+                  "frequencyLabel": "99x transaksi",
+                  "totalAmountRp": 5500000,
+                  "analysis": "Pembelian kopi berulang.",
+                  "savingTip": "Kurangi frekuensi beli kopi."
+                },
+                {
+                  "leakClusterId": "LEAK_999",
+                  "title": "Langganan Jet Pribadi Palsu",
+                  "category": "Hiburan Mewah",
+                  "frequencyLabel": "5x",
+                  "totalAmountRp": 88000000,
+                  "analysis": "Halusinasi murni.",
+                  "savingTip": "Jual jet."
+                }
+              ],
+              "spendingOverview": "Pengeluaran didominasi kos.",
+              "spendingBreakdown": [
+                {
+                  "category": "Tempat Tinggal",
+                  "totalAmountRp": 99999999,
+                  "sharePercent": 99.9,
+                  "statusTag": "Over Budget",
+                  "insight": "Biaya kos rutin."
+                },
+                {
+                  "category": "Kripto Spekulatif Palsu",
+                  "totalAmountRp": 7777777,
+                  "sharePercent": 50.0,
+                  "statusTag": "Boros",
+                  "insight": "Kategori ini tidak pernah ada di transaksi pengguna."
+                }
+              ],
+              "anomalies": [
+                {
+                  "title": "Transaksi Janggal Tanggal Fiktif",
+                  "verificationTag": "[FAKTA TERHITUNG]",
+                  "severity": "HIGH",
+                  "reference": "2026-12-25 • Belanja Misterius Rp4.000.000",
+                  "detail": "Tanggal 2026-12-25 tidak pernah ada di data."
+                },
+                {
+                  "title": "Transaksi Duplikat Palsu",
+                  "verificationTag": "[FAKTA TERHITUNG]",
+                  "severity": "MEDIUM",
+                  "reference": "2026-12-03",
+                  "detail": "Indikasi duplikasi ganda padahal tidak ada transaksi kembar."
+                },
+                {
+                  "title": "Pengeluaran Kos Dominan",
+                  "verificationTag": "[FAKTA TERHITUNG]",
+                  "severity": "LOW",
+                  "reference": "2026-12-08 • Sewa Kos Rp1.910.000",
+                  "detail": "Pengeluaran terbesar terjadi pada 2026-12-08."
+                }
+              ],
+              "financialPosition": {
+                "budgetReview": "Anda sudah melewati 5 anggaran!",
+                "savingsReview": "Target tabungan liburan sudah 90%!",
+                "debtReceivableReview": "Utang kartu kredit Rp50 juta jatuh tempo!"
+              },
+              "recommendations": [
+                {
+                  "priority": 1,
+                  "targetSource": "LEAK_1",
+                  "title": "Hemat Kopi",
+                  "targetSavingsRp": 5000000,
+                  "actionStep": "Buat kopi sendiri.",
+                  "impact": "Hemat pengeluaran harian."
+                }
+              ],
+              "encouragingClosing": "Tetap semangat!"
+            }
+        """.trimIndent()
+
+        val verified = AiFinancialService.verifyAndBuildStructuredAuditReport(
+            rawJson = adversarialJson,
+            snapshot = snapshot,
+            batchCount = 1,
+            modelsTriedSummary = "Gemini 4 Hydrogen",
+        )
+
+        // 1. Score, grade, and leak risk are 100% locked to Kotlin deterministic calculation (NOT AI's 12 / HIGH)
+        assertEquals(snapshot.deterministicHealth.healthScore, verified.healthScore)
+        assertEquals(snapshot.deterministicHealth.healthGrade, verified.healthGrade)
+        assertEquals(snapshot.deterministicHealth.leakRiskLevel, verified.leakRiskLevel)
+
+        // 2. Fake leak LEAK_999 dropped; LEAK_1 total locked strictly to real 90_000 (40k + 50k), NOT AI's 5_500_000
+        assertEquals(1, verified.moneyLeaks.size)
+        assertEquals(90_000L, verified.moneyLeaks.first().totalAmountRp)
+        assertEquals("Kopi & Jajan", verified.moneyLeaks.first().category)
+        assertTrue(verified.moneyLeaks.first().frequencyLabel.startsWith("2x transaksi"))
+
+        // 3. Fake category "Kripto Spekulatif Palsu" dropped; real categories have exact Rp & %; fake "Over Budget" tag sanitized
+        assertEquals(2, verified.spendingBreakdown.size)
+        val rentReview = verified.spendingBreakdown.first { it.category == "Tempat Tinggal" }
+        assertEquals(1_910_000L, rentReview.totalAmountRp)
+        assertFalse(rentReview.statusTag.equals("Over Budget", ignoreCase = true))
+
+        // 4. Fake date anomaly (2026-12-25) and fake duplicate anomaly dropped; only valid 2026-12-08 anomaly kept
+        assertEquals(1, verified.anomalies.size)
+        assertTrue(verified.anomalies.first().reference.contains("2026-12-08"))
+
+        // 5. Empty budgets/goals/debts cannot be hallucinated
+        assertTrue(verified.financialPosition.budgetReview.contains("Belum ada anggaran"))
+        assertTrue(verified.financialPosition.savingsReview.contains("Belum ada target tabungan"))
+        assertTrue(verified.financialPosition.debtReceivableReview.contains("Tidak ada catatan utang"))
+
+        // 6. Recommendation targeting LEAK_1 (90_000) is strictly capped at <= 90_000 (NOT AI's 5_000_000)
+        assertEquals(90_000L, verified.recommendations.first().targetSavingsRp)
+        assertTrue(verified.estimatedSavingsPotentialRp <= snapshot.deterministicHealth.maxRealisticSavingsCapRp)
+    }
 }

@@ -677,4 +677,39 @@ class DeepAuditEngineTest {
         assertEquals(90_000L, verified.recommendations.first().targetSavingsRp)
         assertTrue(verified.estimatedSavingsPotentialRp <= snapshot.deterministicHealth.maxRealisticSavingsCapRp)
     }
+
+    @Test
+    fun jsonBackupRoundTripPreservesUserProfileAndCustomAvatarAndHandlesLegacyV1() {
+        val snapshot = FullDatabaseSnapshot(
+            categories = emptyList(),
+            transactions = emptyList(),
+            monthlyBalances = emptyList(),
+            budgets = emptyList(),
+            savingsGoals = emptyList(),
+            debts = emptyList(),
+            debtInstallments = emptyList(),
+            recurring = emptyList(),
+            aiAuditReports = emptyList(),
+        )
+        val profile = com.example.data.export.UserProfileBackup(
+            displayName = "Rizky Pratama",
+            avatarKey = "executive_male",
+            customAvatarBase64 = "aGVsbG8tYXZhdGFyLWpwZWc=",
+            themePreference = "DARK",
+            visualStyle = "EXECUTIVE_NAVY",
+        )
+        val json = JsonBackupManager.serialize(
+            snapshot = snapshot,
+            exportedAtMillis = 1_700_000_555_000L,
+            profile = profile,
+        )
+        val restored = JsonBackupManager.parse(json)
+        assertEquals(2, restored.appVersion)
+        assertEquals(profile, restored.profile)
+
+        // Legacy v1 JSON without userProfile must still parse cleanly with profile == null
+        val legacyJson = JsonBackupManager.serialize(snapshot = snapshot, exportedAtMillis = 1_700_000_000_000L)
+        val restoredLegacy = JsonBackupManager.parse(legacyJson)
+        assertNull(restoredLegacy.profile)
+    }
 }

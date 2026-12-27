@@ -310,6 +310,10 @@ fun JsonRestorePreviewDialog(
                         Text("• Utang/Piutang: ${snap.debts.size} (${snap.debtInstallments.size} cicilan)", style = MaterialTheme.typography.bodySmall)
                         Text("• Transaksi Berulang: ${snap.recurring.size}", style = MaterialTheme.typography.bodySmall)
                         Text("• Riwayat AI Auditor: ${snap.aiAuditReports.size}", style = MaterialTheme.typography.bodySmall)
+                        preview.profile?.let { p ->
+                            val avatarNote = if (!p.customAvatarBase64.isNullOrBlank()) " (termasuk foto galeri)" else " (avatar preset)"
+                            Text("• Profil & Avatar: ${p.displayName}$avatarNote", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 Text(

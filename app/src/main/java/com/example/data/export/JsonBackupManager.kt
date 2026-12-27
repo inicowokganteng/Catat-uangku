@@ -13,20 +13,46 @@ import com.example.data.repository.FullDatabaseSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class UserProfileBackup(
+    val displayName: String,
+    val avatarKey: String,
+    val customAvatarBase64: String? = null,
+    val themePreference: String? = null,
+    val visualStyle: String? = null,
+)
+
 data class JsonBackupPreview(
     val exportedAtMillis: Long,
     val appVersion: Int,
     val snapshot: FullDatabaseSnapshot,
+    val profile: UserProfileBackup? = null,
 )
 
 object JsonBackupManager {
-    private const val SCHEMA_VERSION = 1
+    private const val SCHEMA_VERSION = 2
 
-    fun serialize(snapshot: FullDatabaseSnapshot, exportedAtMillis: Long = System.currentTimeMillis()): String {
+    fun serialize(
+        snapshot: FullDatabaseSnapshot,
+        exportedAtMillis: Long = System.currentTimeMillis(),
+        profile: UserProfileBackup? = null,
+    ): String {
         val root = JSONObject()
         root.put("app", "Catat Uangku")
         root.put("schemaVersion", SCHEMA_VERSION)
         root.put("exportedAtMillis", exportedAtMillis)
+
+        if (profile != null) {
+            root.put(
+                "userProfile",
+                JSONObject().apply {
+                    put("displayName", profile.displayName)
+                    put("avatarKey", profile.avatarKey)
+                    put("customAvatarBase64", profile.customAvatarBase64 ?: JSONObject.NULL)
+                    put("themePreference", profile.themePreference ?: JSONObject.NULL)
+                    put("visualStyle", profile.visualStyle ?: JSONObject.NULL)
+                },
+            )
+        }
 
         root.put(
             "categories",
@@ -355,6 +381,19 @@ object JsonBackupManager {
             )
         }
 
+        val profileObj = root.optJSONObject("userProfile")
+        val profile = profileObj?.let { p ->
+            val displayName = p.optString("displayName", "Pengguna").trim().ifBlank { "Pengguna" }
+            val avatarKey = p.optString("avatarKey", "anime_portrait").trim().ifBlank { "anime_portrait" }
+            UserProfileBackup(
+                displayName = displayName,
+                avatarKey = avatarKey,
+                customAvatarBase64 = p.optNullableString("customAvatarBase64"),
+                themePreference = p.optNullableString("themePreference"),
+                visualStyle = p.optNullableString("visualStyle"),
+            )
+        }
+
         return JsonBackupPreview(
             exportedAtMillis = exportedAt,
             appVersion = version,
@@ -369,6 +408,7 @@ object JsonBackupManager {
                 recurring = recurring,
                 aiAuditReports = aiAuditReports,
             ),
+            profile = profile,
         )
     }
 

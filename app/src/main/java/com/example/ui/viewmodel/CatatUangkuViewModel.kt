@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import com.example.data.export.CsvCodec
 import com.example.data.export.CsvRawTable
 import com.example.data.export.JsonBackupManager
 import com.example.data.export.JsonBackupPreview
+import com.example.data.export.UserProfileBackup
 import com.example.data.local.AiAuditReportEntity
 import com.example.data.local.AuditHistoryEntity
 import com.example.data.local.CatatUangkuDatabase
@@ -1392,7 +1394,42 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private fun buildUserProfileBackup(prefs: UserPreferences): UserProfileBackup {
+        val customBase64 = prefs.customAvatarPath
+            .takeIf { it.isNotBlank() }
+            ?.let { path -> File(path) }
+            ?.takeIf { it.exists() && it.isFile && it.length() in 1L..(2L * 1024L * 1024L) }
+            ?.let { file ->
+                runCatching {
+                    Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+                }.getOrNull()
+            }
+        return UserProfileBackup(
+            displayName = prefs.displayName,
+            avatarKey = prefs.avatarKey,
+            customAvatarBase64 = customBase64,
+            themePreference = prefs.themePreference.name,
+            visualStyle = prefs.visualStyle.name,
+        )
+    }
+
+    private fun saveRestoredAvatarFromBase64(base64: String?): String? {
+        if (base64.isNullOrBlank()) return ""
+        return runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            if (bytes.isEmpty() || bytes.size > 3 * 1024 * 1024) return@runCatching null
+            val avatarDir = File(getApplication<Application>().filesDir, "avatar").apply { mkdirs() }
+            clearAvatarDirFiles()
+            val outFile = File(avatarDir, "user_avatar_restored_${System.currentTimeMillis()}.jpg")
+            outFile.writeBytes(bytes)
+            outFile.absolutePath
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to restore custom avatar from backup", err)
+        }.getOrNull()
+    }
+
     fun exportJsonBackupToUri(uri: Uri, range: ExportDateRange? = null) {
+        val prefsSnapshot = uiState.value.userPreferences
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1406,7 +1443,8 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                     } else {
                         fullSnapshot
                     }
-                    val json = JsonBackupManager.serialize(snapshot)
+                    val profileBackup = buildUserProfileBackup(prefsSnapshot)
+                    val json = JsonBackupManager.serialize(snapshot, profile = profileBackup)
                     val resolver = getApplication<Application>().contentResolver
                     val out = resolver.openOutputStream(uri)
                         ?: throw java.io.IOException("Tidak dapat membuka berkas backup JSON.")
@@ -1419,9 +1457,9 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             result.onSuccess { txCount ->
                 settingsStore.recordBackupTimestamp()
                 val label = if (range == null || (range.startMillis == null && range.endMillis == null)) {
-                    "penuh ($txCount transaksi)"
+                    "penuh ($txCount transaksi + profil & avatar)"
                 } else {
-                    "($txCount transaksi • ${range.label})"
+                    "($txCount transaksi • ${range.label} + profil & avatar)"
                 }
                 showMessage("Backup JSON $label berhasil disimpan.")
             }.onFailure { err ->
@@ -1469,10 +1507,12 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun createJsonBackup(onReady: (String) -> Unit) {
+        val prefsSnapshot = uiState.value.userPreferences
         viewModelScope.launch {
             val json = withContext(Dispatchers.IO) {
                 val snapshot = repository.exportFullSnapshot()
-                JsonBackupManager.serialize(snapshot)
+                val profileBackup = buildUserProfileBackup(prefsSnapshot)
+                JsonBackupManager.serialize(snapshot, profile = profileBackup)
             }
             settingsStore.recordBackupTimestamp()
             onReady(json)
@@ -1486,11 +1526,39 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 repository.restoreFullSnapshot(preview.snapshot, replaceExisting)
+                var profileRestored = false
+                preview.profile?.let { profile ->
+                    val restoredAvatarPath = withContext(Dispatchers.IO) {
+                        if (!profile.customAvatarBase64.isNullOrBlank()) {
+                            saveRestoredAvatarFromBase64(profile.customAvatarBase64)
+                        } else if (replaceExisting) {
+                            clearAvatarDirFiles()
+                            ""
+                        } else {
+                            null
+                        }
+                    }
+                    val themePref = profile.themePreference?.let { raw ->
+                        runCatching { ThemePreference.valueOf(raw) }.getOrNull()
+                    }
+                    val visualStyle = profile.visualStyle?.let { raw ->
+                        runCatching { VisualStyle.valueOf(raw) }.getOrNull()
+                    }
+                    settingsStore.restoreProfileFromBackup(
+                        displayName = profile.displayName,
+                        avatarKey = profile.avatarKey,
+                        customAvatarPath = restoredAvatarPath,
+                        themePreference = themePref,
+                        visualStyle = visualStyle,
+                    )
+                    profileRestored = true
+                }
+                val profileSuffix = if (profileRestored) " beserta profil & avatar" else ""
                 showMessage(
                     if (replaceExisting) {
-                        "Pemulihan penuh selesai (${preview.snapshot.transactions.size} transaksi)."
+                        "Pemulihan penuh selesai (${preview.snapshot.transactions.size} transaksi$profileSuffix)."
                     } else {
-                        "Data cadangan berhasil digabungkan (${preview.snapshot.transactions.size} transaksi)."
+                        "Data cadangan berhasil digabungkan (${preview.snapshot.transactions.size} transaksi$profileSuffix)."
                     },
                 )
             } catch (e: Exception) {

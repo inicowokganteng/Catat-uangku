@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -227,8 +228,10 @@ fun ProfileSettingsScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         IllustratedAvatarPresets.forEach { (key, label, drawableRes) ->
                             val selected = activeCustomPath.isBlank() && avatar == key
@@ -249,11 +252,11 @@ fun ProfileSettingsScreen(
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .width(74.dp)
                                     .testTag("avatar_preset_$key"),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
@@ -264,7 +267,7 @@ fun ProfileSettingsScreen(
                                         error = previewPainter,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(50.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape),
                                     )
                                     Text(
@@ -272,6 +275,7 @@ fun ProfileSettingsScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }

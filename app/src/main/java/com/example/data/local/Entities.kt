@@ -21,7 +21,7 @@ enum class InputMethod(val labelId: String) {
 
 enum class OpeningBalanceSource(val labelId: String) {
     MANUAL("Input Manual"),
-    CARRY_FORWARD("Saldo Akhir Bulan Lalu"),
+    CARRY_FORWARD("Akumulasi Bulan Lalu"),
 }
 
 enum class DebtType(val labelId: String) {

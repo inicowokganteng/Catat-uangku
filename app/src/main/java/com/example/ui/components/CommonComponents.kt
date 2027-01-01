@@ -91,6 +91,8 @@ fun avatarIconFor(avatarKey: String): ImageVector = when (avatarKey) {
 }
 
 fun avatarDrawableFor(avatarKey: String): Int? = when (avatarKey) {
+    "executive_male" -> R.drawable.img_mascot_executive_male
+    "carbon_pro" -> R.drawable.img_mascot_carbon_pro
     "anime_portrait" -> R.drawable.img_avatar_anime_default_1798116837506
     "fintech_mascot" -> R.drawable.img_mascot_fintech_anime_1798116835595
     "kawaii_chibi" -> R.drawable.img_mascot_cozy_kawaii_1798116836778
@@ -98,6 +100,8 @@ fun avatarDrawableFor(avatarKey: String): Int? = when (avatarKey) {
 }
 
 val IllustratedAvatarPresets = listOf(
+    Triple("executive_male", "Executive", R.drawable.img_mascot_executive_male),
+    Triple("carbon_pro", "Carbon", R.drawable.img_mascot_carbon_pro),
     Triple("anime_portrait", "Anime", R.drawable.img_avatar_anime_default_1798116837506),
     Triple("fintech_mascot", "Fintech", R.drawable.img_mascot_fintech_anime_1798116835595),
     Triple("kawaii_chibi", "Kawaii", R.drawable.img_mascot_cozy_kawaii_1798116836778),

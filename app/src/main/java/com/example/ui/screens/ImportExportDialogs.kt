@@ -18,7 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -26,8 +29,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,8 +43,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +67,9 @@ import com.example.data.local.CategoryEntity
 import com.example.data.local.TransactionEntity
 import com.example.domain.Formatters
 import com.example.ui.theme.CatatTheme
+import com.example.ui.viewmodel.ExportDateRange
+import com.example.ui.viewmodel.ExportFormat
+import java.util.Calendar
 
 @Composable
 fun CsvImportDialog(
@@ -298,6 +310,10 @@ fun JsonRestorePreviewDialog(
                         Text("• Utang/Piutang: ${snap.debts.size} (${snap.debtInstallments.size} cicilan)", style = MaterialTheme.typography.bodySmall)
                         Text("• Transaksi Berulang: ${snap.recurring.size}", style = MaterialTheme.typography.bodySmall)
                         Text("• Riwayat AI Auditor: ${snap.aiAuditReports.size}", style = MaterialTheme.typography.bodySmall)
+                        preview.profile?.let { p ->
+                            val avatarNote = if (!p.customAvatarBase64.isNullOrBlank()) " (termasuk foto galeri)" else " (avatar preset)"
+                            Text("• Profil & Avatar: ${p.displayName}$avatarNote", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 Text(
@@ -416,6 +432,320 @@ fun PinLockScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private enum class ExportRangePreset(val label: String) {
+    CURRENT_MONTH("Bulan Ini"),
+    LAST_7_DAYS("7 Hari"),
+    LAST_30_DAYS("30 Hari"),
+    ALL_DATA("Semua Data"),
+    CUSTOM("Custom"),
+}
+
+private fun localStartOfDay(millis: Long): Long {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = millis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return cal.timeInMillis
+}
+
+private fun localEndOfDay(millis: Long): Long {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = millis
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 999)
+    }
+    return cal.timeInMillis
+}
+
+private fun monthBounds(periodKey: String): Pair<Long, Long> {
+    val (year, month) = Formatters.parsePeriod(periodKey)
+    val start = Calendar.getInstance().apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, month - 1)
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val end = (start.clone() as Calendar).apply {
+        set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 999)
+    }
+    return start.timeInMillis to end.timeInMillis
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ExportDateRangeDialog(
+    format: ExportFormat,
+    selectedPeriodKey: String,
+    activeTransactions: List<TransactionEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (ExportDateRange) -> Unit,
+) {
+    val (monthStart, monthEnd) = remember(selectedPeriodKey) { monthBounds(selectedPeriodKey) }
+    val defaultPreset = if (format == ExportFormat.JSON) ExportRangePreset.ALL_DATA else ExportRangePreset.CURRENT_MONTH
+
+    var preset by remember(format) { mutableStateOf(defaultPreset) }
+    var startMillis by remember(selectedPeriodKey) { mutableLongStateOf(monthStart) }
+    var endMillis by remember(selectedPeriodKey) { mutableLongStateOf(monthEnd) }
+    var showStartPicker by remember { mutableStateOf(false) }
+    var showEndPicker by remember { mutableStateOf(false) }
+
+    val effectiveRange = remember(preset, startMillis, endMillis, selectedPeriodKey) {
+        when (preset) {
+            ExportRangePreset.CURRENT_MONTH -> ExportDateRange(
+                startMillis = monthStart,
+                endMillis = monthEnd,
+                label = Formatters.formatPeriodLabel(selectedPeriodKey),
+                fileTag = selectedPeriodKey,
+                isCurrentMonth = true,
+            )
+            ExportRangePreset.ALL_DATA -> ExportDateRange(
+                startMillis = null,
+                endMillis = null,
+                label = "Semua Data",
+                fileTag = "Semua",
+                isCurrentMonth = false,
+            )
+            else -> {
+                val safeStart = localStartOfDay(minOf(startMillis, endMillis))
+                val safeEnd = localEndOfDay(maxOf(startMillis, endMillis))
+                ExportDateRange(
+                    startMillis = safeStart,
+                    endMillis = safeEnd,
+                    label = "${Formatters.formatDate(safeStart)} s.d. ${Formatters.formatDate(safeEnd)}",
+                    fileTag = "${Formatters.formatIsoDate(safeStart)}_sd_${Formatters.formatIsoDate(safeEnd)}",
+                    isCurrentMonth = false,
+                )
+            }
+        }
+    }
+
+    val matchingCount = remember(activeTransactions, effectiveRange) {
+        activeTransactions.count { tx ->
+            tx.deletedAt == null &&
+                (effectiveRange.startMillis == null || tx.dateMillis >= effectiveRange.startMillis) &&
+                (effectiveRange.endMillis == null || tx.dateMillis <= effectiveRange.endMillis)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Ekspor ${format.label}", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "Pilih rentang tanggal transaksi yang ingin diekspor:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ExportRangePreset.entries.forEach { option ->
+                        FilterChip(
+                            selected = preset == option,
+                            onClick = {
+                                preset = option
+                                val todayEnd = localEndOfDay(System.currentTimeMillis())
+                                when (option) {
+                                    ExportRangePreset.CURRENT_MONTH -> {
+                                        startMillis = monthStart
+                                        endMillis = monthEnd
+                                    }
+                                    ExportRangePreset.LAST_7_DAYS -> {
+                                        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -6) }
+                                        startMillis = localStartOfDay(cal.timeInMillis)
+                                        endMillis = todayEnd
+                                    }
+                                    ExportRangePreset.LAST_30_DAYS -> {
+                                        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -29) }
+                                        startMillis = localStartOfDay(cal.timeInMillis)
+                                        endMillis = todayEnd
+                                    }
+                                    ExportRangePreset.ALL_DATA -> Unit
+                                    ExportRangePreset.CUSTOM -> Unit
+                                }
+                            },
+                            label = { Text(option.label, style = MaterialTheme.typography.labelMedium) },
+                            modifier = Modifier.testTag("export_preset_${option.name.lowercase()}"),
+                        )
+                    }
+                }
+
+                if (preset != ExportRangePreset.ALL_DATA) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { showStartPicker = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_start_date_button"),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "Dari Tanggal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    Formatters.formatDate(startMillis),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { showEndPicker = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_end_date_button"),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "Sampai Tanggal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    Formatters.formatDate(endMillis),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "Rentang: ${effectiveRange.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "$matchingCount transaksi aktif termasuk dalam rentang ini.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (format == ExportFormat.JSON && preset != ExportRangePreset.ALL_DATA) {
+                            Text(
+                                "Catatan: Backup JSON rentang tanggal tetap menyertakan daftar kategori & pengaturan agar aman saat Restore.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(effectiveRange) },
+                modifier = Modifier.testTag("export_confirm_button"),
+            ) {
+                Text("Pilih Lokasi & Ekspor")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        },
+    )
+
+    if (showStartPicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = Formatters.localMillisToUtcDatePickerMillis(startMillis),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showStartPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { utc ->
+                            val picked = localStartOfDay(Formatters.utcDatePickerMillisToLocalNoon(utc))
+                            startMillis = picked
+                            if (picked > endMillis) {
+                                endMillis = localEndOfDay(picked)
+                            }
+                            preset = ExportRangePreset.CUSTOM
+                        }
+                        showStartPicker = false
+                    },
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartPicker = false }) { Text("Batal") }
+            },
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    if (showEndPicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = Formatters.localMillisToUtcDatePickerMillis(endMillis),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showEndPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { utc ->
+                            val picked = localEndOfDay(Formatters.utcDatePickerMillisToLocalNoon(utc))
+                            endMillis = picked
+                            if (picked < startMillis) {
+                                startMillis = localStartOfDay(picked)
+                            }
+                            preset = ExportRangePreset.CUSTOM
+                        }
+                        showEndPicker = false
+                    },
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndPicker = false }) { Text("Batal") }
+            },
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }

@@ -95,6 +95,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
     val pinUnlocked by viewModel.pinUnlocked.collectAsStateWithLifecycle()
     val aiDiagnosticLoading by viewModel.aiDiagnosticLoading.collectAsStateWithLifecycle()
     val aiDiagnosticStatus by viewModel.aiDiagnosticStatus.collectAsStateWithLifecycle()
+    val appCheckDebugInfo by viewModel.appCheckDebugInfo.collectAsStateWithLifecycle()
 
     CatatUangkuTheme(
         themePreference = uiState.userPreferences.themePreference,
@@ -136,6 +137,8 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
         var pendingCsvTable by remember { mutableStateOf<CsvRawTable?>(null) }
         var pendingJsonRestore by remember { mutableStateOf<JsonBackupPreview?>(null) }
         var pendingCsvExportAll by remember { mutableStateOf(false) }
+        var pendingExportDialogFormat by remember { mutableStateOf<com.example.ui.viewmodel.ExportFormat?>(null) }
+        var pendingExportRange by remember { mutableStateOf<com.example.ui.viewmodel.ExportDateRange?>(null) }
 
         // BackHandler on secondary tabs returns cleanly to Dashboard
         BackHandler(enabled = currentTab != AppTab.DASHBOARD) {
@@ -154,7 +157,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
             contract = ActivityResultContracts.CreateDocument("application/pdf"),
         ) { uri ->
             if (uri != null) {
-                viewModel.exportPdfToUri(uri)
+                viewModel.exportPdfToUri(uri, pendingExportRange)
             }
         }
 
@@ -162,7 +165,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
             contract = ActivityResultContracts.CreateDocument("text/csv"),
         ) { uri ->
             if (uri != null) {
-                viewModel.exportCsvToUri(uri, pendingCsvExportAll)
+                viewModel.exportCsvToUri(uri, pendingCsvExportAll, pendingExportRange)
             }
         }
 
@@ -180,7 +183,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
             contract = ActivityResultContracts.CreateDocument("application/json"),
         ) { uri ->
             if (uri != null) {
-                viewModel.exportJsonBackupToUri(uri)
+                viewModel.exportJsonBackupToUri(uri, pendingExportRange)
             }
         }
 
@@ -192,6 +195,31 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                     pendingJsonRestore = preview
                 }
             }
+        }
+
+        pendingExportDialogFormat?.let { format ->
+            com.example.ui.screens.ExportDateRangeDialog(
+                format = format,
+                selectedPeriodKey = uiState.selectedPeriodKey,
+                activeTransactions = uiState.activeTransactions,
+                onDismiss = { pendingExportDialogFormat = null },
+                onConfirm = { chosenRange ->
+                    pendingExportRange = chosenRange
+                    pendingExportDialogFormat = null
+                    when (format) {
+                        com.example.ui.viewmodel.ExportFormat.PDF -> {
+                            createPdfLauncher.launch("Laporan_CatatUangku_${chosenRange.fileTag}.pdf")
+                        }
+                        com.example.ui.viewmodel.ExportFormat.CSV -> {
+                            pendingCsvExportAll = chosenRange.startMillis == null && chosenRange.endMillis == null
+                            createCsvLauncher.launch("CatatUangku_${chosenRange.fileTag}.csv")
+                        }
+                        com.example.ui.viewmodel.ExportFormat.JSON -> {
+                            createJsonBackupLauncher.launch("CatatUangku_Backup_${chosenRange.fileTag}.json")
+                        }
+                    }
+                },
+            )
         }
 
         // Smart Input Preview transitions automatically to editable TransactionFormDialog (PRD 12.5)
@@ -478,13 +506,13 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                                     onSetCategoryActive = { cat, active -> viewModel.setCategoryActive(cat, active) },
                                     onOpenOpeningBalance = { showOpeningBalanceDialog = true },
                                     onExportPdf = {
-                                        createPdfLauncher.launch("Laporan_CatatUangku_${uiState.selectedPeriodKey}.pdf")
+                                        pendingExportDialogFormat = com.example.ui.viewmodel.ExportFormat.PDF
                                     },
                                     onExportCsvPeriod = {
-                                        pendingCsvExportAll = false
-                                        createCsvLauncher.launch("CatatUangku_${uiState.selectedPeriodKey}.csv")
+                                        pendingExportDialogFormat = com.example.ui.viewmodel.ExportFormat.CSV
                                     },
                                     onExportCsvAll = {
+                                        pendingExportRange = null
                                         pendingCsvExportAll = true
                                         createCsvLauncher.launch("CatatUangku_SemuaPeriode.csv")
                                     },
@@ -492,7 +520,7 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                                         openCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
                                     },
                                     onBackupJson = {
-                                        createJsonBackupLauncher.launch("CatatUangku_Backup_${uiState.selectedPeriodKey}.json")
+                                        pendingExportDialogFormat = com.example.ui.viewmodel.ExportFormat.JSON
                                     },
                                     onRestoreJson = {
                                         openJsonRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -505,6 +533,8 @@ fun CatatUangkuApp(viewModel: CatatUangkuViewModel) {
                                     aiDiagnosticLoading = aiDiagnosticLoading,
                                     aiDiagnosticStatus = aiDiagnosticStatus,
                                     onRunAiDiagnostic = { viewModel.runAiSecurityDiagnostic() },
+                                    appCheckDebugInfo = appCheckDebugInfo,
+                                    onSetPersonalDebugToken = { viewModel.setPersonalDebugTokenEnabled(it) },
                                 )
                             }
                         }

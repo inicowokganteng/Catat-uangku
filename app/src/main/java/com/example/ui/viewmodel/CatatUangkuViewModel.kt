@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import com.example.data.export.CsvCodec
 import com.example.data.export.CsvRawTable
 import com.example.data.export.JsonBackupManager
 import com.example.data.export.JsonBackupPreview
+import com.example.data.export.UserProfileBackup
 import com.example.data.local.AiAuditReportEntity
 import com.example.data.local.AuditHistoryEntity
 import com.example.data.local.CatatUangkuDatabase
@@ -109,6 +111,27 @@ data class AssistantUiState(
     val streamingText: String = "",
     val errorMessage: String? = null,
     val isAppCheckError: Boolean = false,
+)
+
+data class AppCheckDebugInfo(
+    /** True for debug APKs running on a physical phone. */
+    val supported: Boolean = false,
+    val personalModeActive: Boolean = false,
+    val token: String? = null,
+)
+
+enum class ExportFormat(val label: String, val mimeType: String, val extension: String) {
+    PDF("Laporan PDF", "application/pdf", "pdf"),
+    CSV("Data CSV", "text/csv", "csv"),
+    JSON("Backup JSON", "application/json", "json"),
+}
+
+data class ExportDateRange(
+    val startMillis: Long? = null,
+    val endMillis: Long? = null,
+    val label: String,
+    val fileTag: String,
+    val isCurrentMonth: Boolean = false,
 )
 
 data class CoreLedgerData(
@@ -215,6 +238,9 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
     private val _aiDiagnosticStatus = MutableStateFlow<String?>(null)
     val aiDiagnosticStatus: StateFlow<String?> = _aiDiagnosticStatus.asStateFlow()
 
+    private val _appCheckDebugInfo = MutableStateFlow(AppCheckDebugInfo())
+    val appCheckDebugInfo: StateFlow<AppCheckDebugInfo> = _appCheckDebugInfo.asStateFlow()
+
     private var auditJob: Job? = null
     private var followUpJob: Job? = null
     private var smartInputJob: Job? = null
@@ -258,30 +284,22 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
     ) { selection, prefs, core, secondary ->
         val periodKey = selection.periodKey
         val auditRange = selection.auditRange
-        val balanceMap = core.monthlyBalances.associateBy { it.period }
-        val currentBalance = balanceMap[periodKey]
         val prevKey = Formatters.previousPeriodKey(periodKey)
-        val prevBalance = balanceMap[prevKey]
 
-        val summary = LedgerCalculator.calculatePeriodSummary(
+        val summary = LedgerCalculator.calculatePeriodSummaryWithCarryForward(
             periodKey = periodKey,
-            monthlyBalance = currentBalance,
+            allMonthlyBalances = core.monthlyBalances,
             allActiveTransactions = core.activeTransactions,
         )
-        val prevSummary = LedgerCalculator.calculatePeriodSummary(
+        val prevSummary = LedgerCalculator.calculatePeriodSummaryWithCarryForward(
             periodKey = prevKey,
-            monthlyBalance = prevBalance,
+            allMonthlyBalances = core.monthlyBalances,
             allActiveTransactions = core.activeTransactions,
         )
         val comparison = LedgerCalculator.calculatePeriodComparison(summary, prevSummary)
 
-        val carryForward = if (currentBalance == null &&
-            (prevSummary.totalTransactions > 0 || prevSummary.openingBalanceConfigured)
-        ) {
-            prevSummary.closingBalance
-        } else {
-            null
-        }
+        // Balance now carries forward automatically across every month without resetting to Rp0
+        val carryForward: Long? = null
 
         val monthlyHistory = LedgerCalculator.calculateMonthlyHistory(
             allActiveTransactions = core.activeTransactions,
@@ -351,6 +369,7 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             repository.ensureDefaultCategoriesSeeded()
         }
+        refreshAppCheckDebugInfo()
     }
 
     fun consumeSnackbar() {
@@ -811,15 +830,36 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
             _aiDiagnosticStatus.value = if (res.success) {
                 "OK • Token Firebase App Check aktif (${com.example.ai.getAppCheckDiagnosticSummary()}). Layanan Gemini AI siap digunakan."
             } else {
-                val buildHint = if (res.isSideloadedDebugOnDevice) {
-                    "\n\nPenyebab umum: APK ini adalah build Debug yang diinstal langsung di HP pribadi. Google App Check / reCAPTCHA Enterprise sering menolak build Debug sideload. Gunakan Release APK dari menu Build/Export APK di AI Studio."
-                } else {
-                    ""
+                val buildHint = when {
+                    com.example.ai.isPersonalDebugTokenMode() ->
+                        "\n\nPenyebab paling umum: Debug Token di atas belum didaftarkan di Firebase Console " +
+                            "(App Check > Apps > aplikasi Android > ⋮ > Manage debug tokens > Add debug token). " +
+                            "Setelah didaftarkan, tunggu ±1 menit lalu cek lagi."
+                    res.isSideloadedDebugOnDevice ->
+                        "\n\nPenyebab umum: APK Debug di HP pribadi ditolak reCAPTCHA Enterprise. Gunakan mode Debug Token (tombol di atas)."
+                    else -> ""
                 }
                 "GAGAL • Token App Check ditolak.\nDetail: ${res.diagnosticError ?: "Tidak diketahui"}\nInfo: ${com.example.ai.getAppCheckDiagnosticSummary()}$buildHint"
             }
+            refreshAppCheckDebugInfo()
             _aiDiagnosticLoading.value = false
         }
+    }
+
+    /** Re-reads the active App Check mode/debug token for the settings UI. */
+    fun refreshAppCheckDebugInfo() {
+        val app = getApplication<Application>()
+        _appCheckDebugInfo.value = AppCheckDebugInfo(
+            supported = com.example.ai.isPersonalDebugTokenSupported(),
+            personalModeActive = com.example.ai.isPersonalDebugTokenMode(),
+            token = if (com.example.ai.isPersonalDebugTokenMode()) com.example.ai.getActiveDebugToken(app) else null,
+        )
+    }
+
+    fun setPersonalDebugTokenEnabled(enabled: Boolean) {
+        com.example.ai.setPersonalDebugTokenEnabled(getApplication<Application>(), enabled)
+        _aiDiagnosticStatus.value = null
+        refreshAppCheckDebugInfo()
     }
 
     fun askAuditFollowUp(question: String) {
@@ -1246,11 +1286,32 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun exportPdfToUri(uri: Uri) {
+    fun exportPdfToUri(uri: Uri, range: ExportDateRange? = null) {
         val state = uiState.value
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    val summary = when {
+                        range == null || range.isCurrentMonth -> state.periodSummary
+                        else -> {
+                            val openingBalance = if (range.startMillis == null && range.endMillis == null) {
+                                0L
+                            } else {
+                                // Use opening balance of the starting month if available and starting on day 1, else 0
+                                val startPeriod = range.startMillis?.let { Formatters.periodKeyFromMillis(it) }
+                                state.monthlyHistory.find { it.periodKey == startPeriod }?.openingBalance ?: 0L
+                            }
+                            LedgerCalculator.calculateCustomRangeSummary(
+                                rangeKey = range.fileTag,
+                                startMillis = range.startMillis,
+                                endMillis = range.endMillis,
+                                openingBalance = openingBalance,
+                                openingConfigured = openingBalance != 0L,
+                                allActiveTransactions = state.activeTransactions,
+                            )
+                        }
+                    }
+                    val customLabel = if (range == null || range.isCurrentMonth) null else range.label
                     val resolver = getApplication<Application>().contentResolver
                     val out = resolver.openOutputStream(uri)
                         ?: throw java.io.IOException("Tidak dapat membuka berkas tujuan PDF.")
@@ -1258,21 +1319,32 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                         BankStylePdfGenerator.generate(
                             outputStream = stream,
                             userName = state.userPreferences.displayName,
-                            summary = state.periodSummary,
+                            summary = summary,
+                            customPeriodLabel = customLabel,
                         )
                     }
                 }
             }
             result.onSuccess { reportId ->
-                showMessage("Laporan PDF ($reportId) berhasil diekspor.")
+                val suffix = range?.let { " (${it.label})" }.orEmpty()
+                showMessage("Laporan PDF $reportId$suffix berhasil diekspor.")
             }.onFailure { err ->
                 showMessage("Gagal mengekspor PDF: ${err.localizedMessage ?: "Kesalahan I/O"}")
             }
         }
     }
 
-    fun exportCsvToUri(uri: Uri, allPeriods: Boolean) {
-        val csv = generateCsvForCurrentPeriod(allPeriods)
+    fun exportCsvToUri(uri: Uri, allPeriods: Boolean = false, range: ExportDateRange? = null) {
+        val list = when {
+            range != null -> uiState.value.activeTransactions.filter { tx ->
+                tx.deletedAt == null &&
+                    (range.startMillis == null || tx.dateMillis >= range.startMillis) &&
+                    (range.endMillis == null || tx.dateMillis <= range.endMillis)
+            }.sortedBy { it.dateMillis }
+            allPeriods -> uiState.value.activeTransactions
+            else -> uiState.value.activeTransactions.filter { it.periodKey == uiState.value.selectedPeriodKey }
+        }
+        val csv = CsvCodec.exportTransactionsToCsv(list)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1285,7 +1357,8 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
             result.onSuccess {
-                showMessage("Ekspor CSV berhasil disimpan.")
+                val rangeInfo = range?.let { " (${list.size} transaksi • ${it.label})" } ?: " (${list.size} transaksi)"
+                showMessage("Ekspor CSV$rangeInfo berhasil disimpan.")
             }.onFailure { err ->
                 showMessage("Gagal mengekspor CSV: ${err.localizedMessage ?: "Kesalahan I/O"}")
             }
@@ -1313,23 +1386,74 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun exportJsonBackupToUri(uri: Uri) {
+    private fun buildUserProfileBackup(prefs: UserPreferences): UserProfileBackup {
+        val customBase64 = prefs.customAvatarPath
+            .takeIf { it.isNotBlank() }
+            ?.let { path -> File(path) }
+            ?.takeIf { it.exists() && it.isFile && it.length() in 1L..(2L * 1024L * 1024L) }
+            ?.let { file ->
+                runCatching {
+                    Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+                }.getOrNull()
+            }
+        return UserProfileBackup(
+            displayName = prefs.displayName,
+            avatarKey = prefs.avatarKey,
+            customAvatarBase64 = customBase64,
+            themePreference = prefs.themePreference.name,
+            visualStyle = prefs.visualStyle.name,
+        )
+    }
+
+    private fun saveRestoredAvatarFromBase64(base64: String?): String? {
+        if (base64.isNullOrBlank()) return ""
+        return runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            if (bytes.isEmpty() || bytes.size > 3 * 1024 * 1024) return@runCatching null
+            val avatarDir = File(getApplication<Application>().filesDir, "avatar").apply { mkdirs() }
+            clearAvatarDirFiles()
+            val outFile = File(avatarDir, "user_avatar_restored_${System.currentTimeMillis()}.jpg")
+            outFile.writeBytes(bytes)
+            outFile.absolutePath
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to restore custom avatar from backup", err)
+        }.getOrNull()
+    }
+
+    fun exportJsonBackupToUri(uri: Uri, range: ExportDateRange? = null) {
+        val prefsSnapshot = uiState.value.userPreferences
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val snapshot = repository.exportFullSnapshot()
-                    val json = JsonBackupManager.serialize(snapshot)
+                    val fullSnapshot = repository.exportFullSnapshot()
+                    val snapshot = if (range != null && (range.startMillis != null || range.endMillis != null)) {
+                        val filteredTx = fullSnapshot.transactions.filter { tx ->
+                            (range.startMillis == null || tx.dateMillis >= range.startMillis) &&
+                                (range.endMillis == null || tx.dateMillis <= range.endMillis)
+                        }
+                        fullSnapshot.copy(transactions = filteredTx)
+                    } else {
+                        fullSnapshot
+                    }
+                    val profileBackup = buildUserProfileBackup(prefsSnapshot)
+                    val json = JsonBackupManager.serialize(snapshot, profile = profileBackup)
                     val resolver = getApplication<Application>().contentResolver
                     val out = resolver.openOutputStream(uri)
                         ?: throw java.io.IOException("Tidak dapat membuka berkas backup JSON.")
                     out.use { stream ->
                         stream.write(json.toByteArray(Charsets.UTF_8))
                     }
+                    snapshot.transactions.size
                 }
             }
-            result.onSuccess {
+            result.onSuccess { txCount ->
                 settingsStore.recordBackupTimestamp()
-                showMessage("Backup JSON penuh berhasil disimpan.")
+                val label = if (range == null || (range.startMillis == null && range.endMillis == null)) {
+                    "penuh ($txCount transaksi + profil & avatar)"
+                } else {
+                    "($txCount transaksi • ${range.label} + profil & avatar)"
+                }
+                showMessage("Backup JSON $label berhasil disimpan.")
             }.onFailure { err ->
                 showMessage("Gagal menyimpan backup JSON: ${err.localizedMessage ?: "Kesalahan I/O"}")
             }
@@ -1375,10 +1499,12 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun createJsonBackup(onReady: (String) -> Unit) {
+        val prefsSnapshot = uiState.value.userPreferences
         viewModelScope.launch {
             val json = withContext(Dispatchers.IO) {
                 val snapshot = repository.exportFullSnapshot()
-                JsonBackupManager.serialize(snapshot)
+                val profileBackup = buildUserProfileBackup(prefsSnapshot)
+                JsonBackupManager.serialize(snapshot, profile = profileBackup)
             }
             settingsStore.recordBackupTimestamp()
             onReady(json)
@@ -1392,11 +1518,39 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 repository.restoreFullSnapshot(preview.snapshot, replaceExisting)
+                var profileRestored = false
+                preview.profile?.let { profile ->
+                    val restoredAvatarPath = withContext(Dispatchers.IO) {
+                        if (!profile.customAvatarBase64.isNullOrBlank()) {
+                            saveRestoredAvatarFromBase64(profile.customAvatarBase64)
+                        } else if (replaceExisting) {
+                            clearAvatarDirFiles()
+                            ""
+                        } else {
+                            null
+                        }
+                    }
+                    val themePref = profile.themePreference?.let { raw ->
+                        runCatching { ThemePreference.valueOf(raw) }.getOrNull()
+                    }
+                    val visualStyle = profile.visualStyle?.let { raw ->
+                        runCatching { VisualStyle.valueOf(raw) }.getOrNull()
+                    }
+                    settingsStore.restoreProfileFromBackup(
+                        displayName = profile.displayName,
+                        avatarKey = profile.avatarKey,
+                        customAvatarPath = restoredAvatarPath,
+                        themePreference = themePref,
+                        visualStyle = visualStyle,
+                    )
+                    profileRestored = true
+                }
+                val profileSuffix = if (profileRestored) " beserta profil & avatar" else ""
                 showMessage(
                     if (replaceExisting) {
-                        "Pemulihan penuh selesai (${preview.snapshot.transactions.size} transaksi)."
+                        "Pemulihan penuh selesai (${preview.snapshot.transactions.size} transaksi$profileSuffix)."
                     } else {
-                        "Data cadangan berhasil digabungkan (${preview.snapshot.transactions.size} transaksi)."
+                        "Data cadangan berhasil digabungkan (${preview.snapshot.transactions.size} transaksi$profileSuffix)."
                     },
                 )
             } catch (e: Exception) {

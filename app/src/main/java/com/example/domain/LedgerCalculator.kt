@@ -110,12 +110,119 @@ object LedgerCalculator {
         val periodTransactions = allActiveTransactions
             .filter { it.deletedAt == null && it.periodKey == periodKey }
 
-        val openingBalance = monthlyBalance?.openingBalance ?: 0L
-        val openingConfigured = monthlyBalance != null
-        val openingSource = monthlyBalance?.source ?: OpeningBalanceSource.MANUAL
+        return buildSummary(
+            periodKey = periodKey,
+            openingBalance = monthlyBalance?.openingBalance ?: 0L,
+            openingConfigured = monthlyBalance != null,
+            openingSource = monthlyBalance?.source ?: OpeningBalanceSource.MANUAL,
+            filteredTransactions = periodTransactions,
+        )
+    }
 
+    /**
+     * Calculates a period summary with continuous automatic balance accumulation across months:
+     * - If the user explicitly saved a MANUAL opening balance for [periodKey], that manual anchor is respected.
+     * - Otherwise (no record yet, or CARRY_FORWARD), the opening balance automatically carries forward
+     *   the accumulated closing balance from all prior months (even across skipped empty months),
+     *   so balance NEVER resets to Rp0 on month rollover.
+     */
+    fun calculatePeriodSummaryWithCarryForward(
+        periodKey: String,
+        allMonthlyBalances: List<MonthlyBalanceEntity>,
+        allActiveTransactions: List<TransactionEntity>,
+    ): PeriodSummary {
+        val (effectiveOpening, configured, source) = resolveEffectiveOpeningBalance(
+            periodKey = periodKey,
+            allMonthlyBalances = allMonthlyBalances,
+            allActiveTransactions = allActiveTransactions,
+        )
+        val periodTransactions = allActiveTransactions
+            .filter { it.deletedAt == null && it.periodKey == periodKey }
+
+        return buildSummary(
+            periodKey = periodKey,
+            openingBalance = effectiveOpening,
+            openingConfigured = configured,
+            openingSource = source,
+            filteredTransactions = periodTransactions,
+        )
+    }
+
+    fun resolveEffectiveOpeningBalance(
+        periodKey: String,
+        allMonthlyBalances: List<MonthlyBalanceEntity>,
+        allActiveTransactions: List<TransactionEntity>,
+    ): Triple<Long, Boolean, OpeningBalanceSource> {
+        val currentRecord = allMonthlyBalances.firstOrNull { it.period == periodKey }
+        if (currentRecord != null && currentRecord.source == OpeningBalanceSource.MANUAL) {
+            return Triple(currentRecord.openingBalance, true, OpeningBalanceSource.MANUAL)
+        }
+
+        val activePriorTransactions = allActiveTransactions
+            .filter { it.deletedAt == null && it.periodKey < periodKey }
+        val priorBalances = allMonthlyBalances.filter { it.period < periodKey }
+
+        if (activePriorTransactions.isEmpty() && priorBalances.isEmpty()) {
+            return Triple(
+                currentRecord?.openingBalance ?: 0L,
+                currentRecord != null,
+                currentRecord?.source ?: OpeningBalanceSource.MANUAL,
+            )
+        }
+
+        val latestManualAnchor = priorBalances
+            .filter { it.source == OpeningBalanceSource.MANUAL }
+            .maxByOrNull { it.period }
+
+        var accumulated = latestManualAnchor?.openingBalance ?: 0L
+        val relevantTransactions = if (latestManualAnchor != null) {
+            activePriorTransactions.filter { it.periodKey >= latestManualAnchor.period }
+        } else {
+            activePriorTransactions
+        }
+        for (tx in relevantTransactions) {
+            val safeAmount = tx.amount.coerceAtLeast(0L)
+            if (tx.transactionType == TransactionType.INCOME) {
+                accumulated += safeAmount
+            } else {
+                accumulated -= safeAmount
+            }
+        }
+
+        return Triple(accumulated, true, OpeningBalanceSource.CARRY_FORWARD)
+    }
+
+    fun calculateCustomRangeSummary(
+        rangeKey: String,
+        startMillis: Long?,
+        endMillis: Long?,
+        openingBalance: Long,
+        openingConfigured: Boolean,
+        allActiveTransactions: List<TransactionEntity>,
+    ): PeriodSummary {
+        val filtered = allActiveTransactions.filter { tx ->
+            tx.deletedAt == null &&
+                (startMillis == null || tx.dateMillis >= startMillis) &&
+                (endMillis == null || tx.dateMillis <= endMillis)
+        }
+        return buildSummary(
+            periodKey = rangeKey,
+            openingBalance = openingBalance,
+            openingConfigured = openingConfigured,
+            openingSource = OpeningBalanceSource.MANUAL,
+            filteredTransactions = filtered,
+        )
+    }
+
+    private fun buildSummary(
+        periodKey: String,
+        openingBalance: Long,
+        openingConfigured: Boolean,
+        openingSource: OpeningBalanceSource,
+        filteredTransactions: List<TransactionEntity>,
+    ): PeriodSummary {
         // Deterministic chronological ordering for running balance (PRD 5.2 & 14.3)
-        val chronological = periodTransactions.sortedWith(
+        val chronological = filteredTransactions.sortedWith(
             compareBy<TransactionEntity> { it.dateMillis }
                 .thenBy { it.createdAt }
                 .thenBy { it.id },
@@ -150,12 +257,12 @@ object LedgerCalculator {
         val netCashflow = totalIncome - totalExpense
 
         val incomeBreakdown = buildCategoryBreakdown(
-            transactions = periodTransactions.filter { it.transactionType == TransactionType.INCOME },
+            transactions = filteredTransactions.filter { it.transactionType == TransactionType.INCOME },
             type = TransactionType.INCOME,
             totalForType = totalIncome,
         )
         val expenseBreakdown = buildCategoryBreakdown(
-            transactions = periodTransactions.filter { it.transactionType == TransactionType.EXPENSE },
+            transactions = filteredTransactions.filter { it.transactionType == TransactionType.EXPENSE },
             type = TransactionType.EXPENSE,
             totalForType = totalExpense,
         )
@@ -224,14 +331,17 @@ object LedgerCalculator {
         allActiveTransactions: List<TransactionEntity>,
         allMonthlyBalances: List<MonthlyBalanceEntity>,
     ): List<MonthlyHistoryItem> {
-        val balanceMap = allMonthlyBalances.associateBy { it.period }
         val periods = buildSet {
             addAll(allActiveTransactions.filter { it.deletedAt == null }.map { it.periodKey })
             addAll(allMonthlyBalances.map { it.period })
         }.sortedDescending()
 
         return periods.map { period ->
-            val summary = calculatePeriodSummary(period, balanceMap[period], allActiveTransactions)
+            val summary = calculatePeriodSummaryWithCarryForward(
+                periodKey = period,
+                allMonthlyBalances = allMonthlyBalances,
+                allActiveTransactions = allActiveTransactions,
+            )
             MonthlyHistoryItem(
                 periodKey = period,
                 openingBalance = summary.openingBalance,

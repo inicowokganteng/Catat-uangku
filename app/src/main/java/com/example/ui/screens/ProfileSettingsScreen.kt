@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,6 +137,8 @@ fun ProfileSettingsScreen(
     aiDiagnosticLoading: Boolean = false,
     aiDiagnosticStatus: String? = null,
     onRunAiDiagnostic: () -> Unit = {},
+    appCheckDebugInfo: com.example.ui.viewmodel.AppCheckDebugInfo = com.example.ui.viewmodel.AppCheckDebugInfo(),
+    onSetPersonalDebugToken: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val prefs = uiState.userPreferences
@@ -225,8 +228,10 @@ fun ProfileSettingsScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         IllustratedAvatarPresets.forEach { (key, label, drawableRes) ->
                             val selected = activeCustomPath.isBlank() && avatar == key
@@ -247,11 +252,11 @@ fun ProfileSettingsScreen(
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .width(74.dp)
                                     .testTag("avatar_preset_$key"),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
@@ -262,7 +267,7 @@ fun ProfileSettingsScreen(
                                         error = previewPainter,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(50.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape),
                                     )
                                     Text(
@@ -270,6 +275,7 @@ fun ProfileSettingsScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }
@@ -505,13 +511,13 @@ fun ProfileSettingsScreen(
                     ) {
                         Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Ekspor Laporan PDF (${Formatters.formatPeriodLabel(uiState.selectedPeriodKey)})")
+                        Text("Ekspor Laporan PDF (Pilih Tanggal)")
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onExportCsvPeriod, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("CSV Bulan Ini", maxLines = 1)
+                            Text("CSV Tanggal", maxLines = 1)
                         }
                         OutlinedButton(onClick = onExportCsvAll, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -640,6 +646,73 @@ fun ProfileSettingsScreen(
                         }
                     }
 
+                    if (appCheckDebugInfo.supported) {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "Verifikasi AI untuk APK Debug (App Check)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                if (appCheckDebugInfo.personalModeActive && !appCheckDebugInfo.token.isNullOrBlank()) {
+                                    Text(
+                                        "Daftarkan token ini sekali saja di Firebase Console > App Check > Apps > " +
+                                            "aplikasi Android > ⋮ > Manage debug tokens > Add debug token. " +
+                                            "Jangan bagikan token ini ke orang lain.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    androidx.compose.foundation.text.selection.SelectionContainer {
+                                        Text(
+                                            appCheckDebugInfo.token,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.testTag("appcheck_debug_token_text"),
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                                cm?.setPrimaryClip(
+                                                    android.content.ClipData.newPlainText(
+                                                        "App Check Debug Token",
+                                                        appCheckDebugInfo.token,
+                                                    ),
+                                                )
+                                                android.widget.Toast.makeText(ctx, "Debug Token disalin", android.widget.Toast.LENGTH_SHORT).show()
+                                            },
+                                            modifier = Modifier.testTag("copy_appcheck_debug_token_button"),
+                                        ) { Text("Salin Token") }
+                                        TextButton(onClick = { onSetPersonalDebugToken(false) }) {
+                                            Text("Pakai reCAPTCHA")
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        "Mode reCAPTCHA aktif. APK Debug di HP fisik sering ditolak reCAPTCHA " +
+                                            "(error \"App Check token is invalid\"). Disarankan memakai Debug Token.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Button(onClick = { onSetPersonalDebugToken(true) }) {
+                                        Text("Gunakan Debug Token")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = onRunAiDiagnostic,
                         enabled = !aiDiagnosticLoading,
@@ -698,9 +771,11 @@ fun ProfileSettingsScreen(
                         VisualStyle.entries.forEach { style ->
                             val selected = prefs.visualStyle == style
                             val thumbRes = when (style) {
+                                VisualStyle.EXECUTIVE_NAVY -> R.drawable.img_mascot_executive_male
+                                VisualStyle.CARBON_PRO -> R.drawable.img_mascot_carbon_pro
+                                VisualStyle.CLASSIC -> null
                                 VisualStyle.FINTECH_ANIME -> R.drawable.img_mascot_fintech_anime_1798116835595
                                 VisualStyle.COZY_KAWAII -> R.drawable.img_mascot_cozy_kawaii_1798116836778
-                                VisualStyle.CLASSIC -> null
                             }
                             Surface(
                                 onClick = { onUpdateVisualStyle(style) },

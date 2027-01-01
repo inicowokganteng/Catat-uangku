@@ -18,6 +18,21 @@ enum class VisualStyle(
     val shortLabel: String,
     val description: String,
 ) {
+    EXECUTIVE_NAVY(
+        displayName = "Executive Navy",
+        shortLabel = "Executive",
+        description = "Biru navy & slate maskulin profesional ala perbankan premium",
+    ),
+    CARBON_PRO(
+        displayName = "Carbon Pro",
+        shortLabel = "Carbon",
+        description = "Karbon & emerald tegas, maskulin modern tanpa karakter anime",
+    ),
+    CLASSIC(
+        displayName = "Klasik Bersih",
+        shortLabel = "Klasik",
+        description = "Minimalis rapi tanpa ilustrasi maskot",
+    ),
     FINTECH_ANIME(
         displayName = "Modern Fintech Anime",
         shortLabel = "Fintech",
@@ -27,11 +42,6 @@ enum class VisualStyle(
         displayName = "Cozy Kawaii",
         shortLabel = "Cozy",
         description = "Nuansa pastel mint-krim hangat dengan maskot chibi imut",
-    ),
-    CLASSIC(
-        displayName = "Klasik Bersih",
-        shortLabel = "Klasik",
-        description = "Minimalis rapi tanpa ilustrasi maskot",
     ),
 }
 
@@ -192,6 +202,64 @@ private val CozyDarkColorScheme = darkColorScheme(
     surfaceContainerHighest = CozySurfaceContainerHighestDark,
 )
 
+private val ExecutiveLightColorScheme = ClassicLightColorScheme.copy(
+    primary = ExecutivePrimaryLight,
+    onPrimary = ExecutiveOnPrimaryLight,
+    primaryContainer = ExecutivePrimaryContainerLight,
+    onPrimaryContainer = ExecutiveOnPrimaryContainerLight,
+    background = ExecutiveBackgroundLight,
+    surface = ExecutiveBackgroundLight,
+    surfaceVariant = ExecutiveSurfaceVariantLight,
+    surfaceContainerLow = ExecutiveSurfaceContainerLowLight,
+    surfaceContainer = ExecutiveSurfaceContainerLight,
+    surfaceContainerHigh = ExecutiveSurfaceContainerHighLight,
+    surfaceContainerHighest = ExecutiveSurfaceContainerHighestLight,
+)
+
+private val ExecutiveDarkColorScheme = ClassicDarkColorScheme.copy(
+    primary = ExecutivePrimaryDark,
+    onPrimary = ExecutiveOnPrimaryDark,
+    primaryContainer = ExecutivePrimaryContainerDark,
+    onPrimaryContainer = ExecutiveOnPrimaryContainerDark,
+    background = ExecutiveBackgroundDark,
+    surface = ExecutiveBackgroundDark,
+    surfaceVariant = ExecutiveSurfaceVariantDark,
+    surfaceContainerLowest = ExecutiveSurfaceContainerLowestDark,
+    surfaceContainerLow = ExecutiveSurfaceContainerLowDark,
+    surfaceContainer = ExecutiveSurfaceContainerDark,
+    surfaceContainerHigh = ExecutiveSurfaceContainerHighDark,
+    surfaceContainerHighest = ExecutiveSurfaceContainerHighestDark,
+)
+
+private val CarbonLightColorScheme = ClassicLightColorScheme.copy(
+    primary = CarbonPrimaryLight,
+    onPrimary = CarbonOnPrimaryLight,
+    primaryContainer = CarbonPrimaryContainerLight,
+    onPrimaryContainer = CarbonOnPrimaryContainerLight,
+    background = CarbonBackgroundLight,
+    surface = CarbonBackgroundLight,
+    surfaceVariant = CarbonSurfaceVariantLight,
+    surfaceContainerLow = CarbonSurfaceContainerLowLight,
+    surfaceContainer = CarbonSurfaceContainerLight,
+    surfaceContainerHigh = CarbonSurfaceContainerHighLight,
+    surfaceContainerHighest = CarbonSurfaceContainerHighestLight,
+)
+
+private val CarbonDarkColorScheme = ClassicDarkColorScheme.copy(
+    primary = CarbonPrimaryDark,
+    onPrimary = CarbonOnPrimaryDark,
+    primaryContainer = CarbonPrimaryContainerDark,
+    onPrimaryContainer = CarbonOnPrimaryContainerDark,
+    background = CarbonBackgroundDark,
+    surface = CarbonBackgroundDark,
+    surfaceVariant = CarbonSurfaceVariantDark,
+    surfaceContainerLowest = CarbonSurfaceContainerLowestDark,
+    surfaceContainerLow = CarbonSurfaceContainerLowDark,
+    surfaceContainer = CarbonSurfaceContainerDark,
+    surfaceContainerHigh = CarbonSurfaceContainerHighDark,
+    surfaceContainerHighest = CarbonSurfaceContainerHighestDark,
+)
+
 val CatatShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -226,15 +294,19 @@ fun CatatUangkuTheme(
     }
 
     val colorScheme = when (visualStyle) {
+        VisualStyle.EXECUTIVE_NAVY -> if (darkTheme) ExecutiveDarkColorScheme else ExecutiveLightColorScheme
+        VisualStyle.CARBON_PRO -> if (darkTheme) CarbonDarkColorScheme else CarbonLightColorScheme
+        VisualStyle.CLASSIC -> if (darkTheme) ClassicDarkColorScheme else ClassicLightColorScheme
         VisualStyle.FINTECH_ANIME -> if (darkTheme) FintechDarkColorScheme else FintechLightColorScheme
         VisualStyle.COZY_KAWAII -> if (darkTheme) CozyDarkColorScheme else CozyLightColorScheme
-        VisualStyle.CLASSIC -> if (darkTheme) ClassicDarkColorScheme else ClassicLightColorScheme
     }
 
     val semanticColors = when (visualStyle) {
+        VisualStyle.EXECUTIVE_NAVY -> if (darkTheme) ExecutiveDarkSemanticColors else ExecutiveLightSemanticColors
+        VisualStyle.CARBON_PRO -> if (darkTheme) CarbonDarkSemanticColors else CarbonLightSemanticColors
+        VisualStyle.CLASSIC -> if (darkTheme) DarkSemanticColors else LightSemanticColors
         VisualStyle.FINTECH_ANIME -> if (darkTheme) FintechDarkSemanticColors else FintechLightSemanticColors
         VisualStyle.COZY_KAWAII -> if (darkTheme) CozyDarkSemanticColors else CozyLightSemanticColors
-        VisualStyle.CLASSIC -> if (darkTheme) DarkSemanticColors else LightSemanticColors
     }
 
     val shapes = if (visualStyle == VisualStyle.COZY_KAWAII) CozyShapes else CatatShapes

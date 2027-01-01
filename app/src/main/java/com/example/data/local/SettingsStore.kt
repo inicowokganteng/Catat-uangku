@@ -124,6 +124,28 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun restoreProfileFromBackup(
+        displayName: String,
+        avatarKey: String,
+        customAvatarPath: String?,
+        themePreference: ThemePreference?,
+        visualStyle: VisualStyle?,
+    ) {
+        context.catatDataStore.edit { prefs ->
+            prefs[Keys.DISPLAY_NAME] = displayName.trim().ifBlank { "Pengguna" }
+            prefs[Keys.AVATAR_KEY] = avatarKey.trim().ifBlank { "anime_portrait" }
+            if (customAvatarPath != null) {
+                prefs[Keys.CUSTOM_AVATAR_PATH] = customAvatarPath
+            }
+            if (themePreference != null) {
+                prefs[Keys.THEME_PREF] = themePreference.name
+            }
+            if (visualStyle != null) {
+                prefs[Keys.VISUAL_STYLE] = visualStyle.name
+            }
+        }
+    }
+
     suspend fun updateTheme(theme: ThemePreference) {
         context.catatDataStore.edit { it[Keys.THEME_PREF] = theme.name }
     }

@@ -309,7 +309,7 @@ fun DashboardScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "Saldo Akhir Periode",
+                                text = "Saldo Akumulasi",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = semantic.heroSubtleTextColor,
                             )
@@ -332,9 +332,9 @@ fun DashboardScreen(
                             ) {
                                 Text(
                                     text = if (summary.netCashflow >= 0L) {
-                                        "Arus kas +${Formatters.formatRupiah(summary.netCashflow, compact = compactRp)}"
+                                        "Arus kas bulan ini +${Formatters.formatRupiah(summary.netCashflow, compact = compactRp)}"
                                     } else {
-                                        "Arus kas ${Formatters.formatRupiah(summary.netCashflow, compact = compactRp)}"
+                                        "Arus kas bulan ini ${Formatters.formatRupiah(summary.netCashflow, compact = compactRp)}"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = semantic.heroTextColor,

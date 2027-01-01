@@ -348,4 +348,86 @@ class LedgerCalculatorTest {
         assertEquals(2, million.transformedToOriginal[3]) // "1.5|00.000" -> after '5'
         assertEquals(3, million.originalToTransformed[2]) // raw index 2 -> "1.5|00.000"
     }
+
+    @Test
+    fun continuousCarryForward_accumulatesAcrossMonthsAndSkippedMonthsWithoutReset() {
+        val decOpening = MonthlyBalanceEntity(
+            period = "2026-12",
+            month = 12,
+            year = 2026,
+            openingBalance = 1_000_000L,
+            openingBalanceSource = OpeningBalanceSource.MANUAL.name,
+        )
+        val txs = listOf(
+            TransactionEntity(
+                id = "dec_inc",
+                type = TransactionType.INCOME.name,
+                amount = 3_500_000L,
+                categoryId = "c_inc",
+                categoryNameSnapshot = "Gaji",
+                dateMillis = Formatters.dayStartMillis(2026, 12, 1),
+                periodKey = "2026-12",
+                description = "Gaji Des",
+            ),
+            TransactionEntity(
+                id = "dec_exp",
+                type = TransactionType.EXPENSE.name,
+                amount = 800_000L,
+                categoryId = "c_exp",
+                categoryNameSnapshot = "Makanan",
+                dateMillis = Formatters.dayStartMillis(2026, 12, 10),
+                periodKey = "2026-12",
+                description = "Makan Des",
+            ),
+            // Skip 2027-01 completely (no transactions, no balance record), then spend in 2027-02
+            TransactionEntity(
+                id = "feb_exp",
+                type = TransactionType.EXPENSE.name,
+                amount = 500_000L,
+                categoryId = "c_exp",
+                categoryNameSnapshot = "Makanan",
+                dateMillis = Formatters.dayStartMillis(2027, 2, 5),
+                periodKey = "2027-02",
+                description = "Makan Feb",
+            ),
+        )
+
+        // 2026-12: 1.000.000 + 3.500.000 - 800.000 = 3.700.000
+        val decSummary = LedgerCalculator.calculatePeriodSummaryWithCarryForward("2026-12", listOf(decOpening), txs)
+        assertEquals(1_000_000L, decSummary.openingBalance)
+        assertEquals(3_700_000L, decSummary.closingBalance)
+
+        // 2027-01 (no record, no tx): MUST NOT reset to 0; automatically carries forward 3.700.000
+        val janSummary = LedgerCalculator.calculatePeriodSummaryWithCarryForward("2027-01", listOf(decOpening), txs)
+        assertEquals(3_700_000L, janSummary.openingBalance)
+        assertEquals(3_700_000L, janSummary.closingBalance)
+        assertEquals(OpeningBalanceSource.CARRY_FORWARD, janSummary.openingBalanceSource)
+
+        // 2027-02 (after empty Jan): automatically carries forward 3.700.000 -> 3.700.000 - 500.000 = 3.200.000
+        val febSummary = LedgerCalculator.calculatePeriodSummaryWithCarryForward("2027-02", listOf(decOpening), txs)
+        assertEquals(3_700_000L, febSummary.openingBalance)
+        assertEquals(3_200_000L, febSummary.closingBalance)
+
+        // Monthly history also carries forward continuously
+        val history = LedgerCalculator.calculateMonthlyHistory(txs, listOf(decOpening))
+        val febHistory = history.first { it.periodKey == "2027-02" }
+        assertEquals(3_700_000L, febHistory.openingBalance)
+        assertEquals(3_200_000L, febHistory.closingBalance)
+
+        // Manual override in 2027-02 acts as a new anchor for 2027-03 without altering 2026-12
+        val febManual = MonthlyBalanceEntity(
+            period = "2027-02",
+            month = 2,
+            year = 2027,
+            openingBalance = 2_000_000L,
+            openingBalanceSource = OpeningBalanceSource.MANUAL.name,
+        )
+        val marSummary = LedgerCalculator.calculatePeriodSummaryWithCarryForward(
+            periodKey = "2027-03",
+            allMonthlyBalances = listOf(decOpening, febManual),
+            allActiveTransactions = txs,
+        )
+        assertEquals(1_500_000L, marSummary.openingBalance)
+        assertEquals(1_500_000L, marSummary.closingBalance)
+    }
 }

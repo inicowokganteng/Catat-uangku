@@ -284,30 +284,22 @@ class CatatUangkuViewModel(application: Application) : AndroidViewModel(applicat
     ) { selection, prefs, core, secondary ->
         val periodKey = selection.periodKey
         val auditRange = selection.auditRange
-        val balanceMap = core.monthlyBalances.associateBy { it.period }
-        val currentBalance = balanceMap[periodKey]
         val prevKey = Formatters.previousPeriodKey(periodKey)
-        val prevBalance = balanceMap[prevKey]
 
-        val summary = LedgerCalculator.calculatePeriodSummary(
+        val summary = LedgerCalculator.calculatePeriodSummaryWithCarryForward(
             periodKey = periodKey,
-            monthlyBalance = currentBalance,
+            allMonthlyBalances = core.monthlyBalances,
             allActiveTransactions = core.activeTransactions,
         )
-        val prevSummary = LedgerCalculator.calculatePeriodSummary(
+        val prevSummary = LedgerCalculator.calculatePeriodSummaryWithCarryForward(
             periodKey = prevKey,
-            monthlyBalance = prevBalance,
+            allMonthlyBalances = core.monthlyBalances,
             allActiveTransactions = core.activeTransactions,
         )
         val comparison = LedgerCalculator.calculatePeriodComparison(summary, prevSummary)
 
-        val carryForward = if (currentBalance == null &&
-            (prevSummary.totalTransactions > 0 || prevSummary.openingBalanceConfigured)
-        ) {
-            prevSummary.closingBalance
-        } else {
-            null
-        }
+        // Balance now carries forward automatically across every month without resetting to Rp0
+        val carryForward: Long? = null
 
         val monthlyHistory = LedgerCalculator.calculateMonthlyHistory(
             allActiveTransactions = core.activeTransactions,
